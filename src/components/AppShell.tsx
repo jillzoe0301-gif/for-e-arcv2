@@ -78,7 +78,7 @@ export function AppShell({
     <div className="app-shell top-navigation-shell">
       <header className="top-header">
         <div className="top-brand">
-          <div className="brand-logo"><img src="/arc-logo.png" alt="ARC" /></div>
+          <div className="brand-logo"><img src="/arc-logo.webp?v=20261201" alt="ARC 居留證控管" /></div>
           <div className="top-brand-text">
             <strong>ARC 居留證控管</strong>
             <span>V13 Formal</span>
