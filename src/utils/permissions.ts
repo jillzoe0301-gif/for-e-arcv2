@@ -15,8 +15,7 @@ const allPages: PageKey[] = [
   'serviceStations',
   'taskForces',
   'auditLogs',
-  'settings',
-  'announcements'
+  'settings'
 ];
 
 const financePages: PageKey[] = ['dashboard', 'financeConfirm', 'financeSearch', 'export', 'brokersAccounts', 'settings'];
@@ -31,7 +30,7 @@ export function canAccessPage(role: Role | undefined, page: PageKey): boolean {
   if (!role) return false;
   // 統計數據僅限管理員：同時控制導覽顯示與頁面存取。
   if (page === 'stats') return role === 'admin';
-  return pageRoles[page].includes(role);
+  return pageRoles[page]?.includes(role) ?? false;
 }
 
 export function canDeleteData(role: Role | undefined): boolean {
@@ -80,10 +79,6 @@ export function canEditFinanceDetail(role: Role | undefined): boolean {
 
 export function canCompleteFinanceBatch(role: Role | undefined): boolean {
   return role === 'admin' || role === 'finance' || role === 'staff';
-}
-
-export function canManageAnnouncements(role: Role | undefined): boolean {
-  return role === 'admin' || role === 'staff';
 }
 
 export function canCompletePickup(role: Role | undefined): boolean {

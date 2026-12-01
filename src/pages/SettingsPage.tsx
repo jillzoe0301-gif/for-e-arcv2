@@ -15,11 +15,10 @@ import { canManageAccounts } from '../utils/permissions';
 import { formatMoney, parseMoney } from '../utils/number';
 import { rowMatchesKeyword } from '../utils/search';
 import { roleLabels } from '../utils/status';
-import { AnnouncementsPage } from './AnnouncementsPage';
 import { ExportPage } from './ExportPage';
 import { BrokersAccountsPage } from './BrokersAccountsPage';
 
-type SettingTab = 'accounts' | 'people' | 'items' | 'fees' | 'brokers' | 'bankAccounts' | 'fax' | 'reminders' | 'print' | 'stations' | 'taskForces' | 'announcements' | 'exportData' | 'brokerAccounts' | 'deleted';
+type SettingTab = 'accounts' | 'people' | 'items' | 'fees' | 'brokers' | 'bankAccounts' | 'fax' | 'reminders' | 'print' | 'stations' | 'taskForces' | 'exportData' | 'brokerAccounts' | 'deleted';
 
 const tabs: Array<{ key: SettingTab; label: string; iconName: string }> = [
   { key: 'accounts', label: '帳號設定', iconName: '系統設定' },
@@ -33,7 +32,6 @@ const tabs: Array<{ key: SettingTab; label: string; iconName: string }> = [
   { key: 'print', label: '列印設定', iconName: '匯出資料' },
   { key: 'stations', label: '移民署服務站', iconName: '移民署服務站' },
   { key: 'taskForces', label: '專勤隊聯絡資訊', iconName: '專勤隊聯絡資訊' },
-  { key: 'announcements', label: '公告事項', iconName: '公告事項' },
   { key: 'exportData', label: '匯出資料', iconName: '匯出資料' },
   { key: 'brokerAccounts', label: '仲介與扣款帳號', iconName: '仲介與扣款帳號' },
   { key: 'deleted', label: '刪除救回資料', iconName: '操作紀錄' }
@@ -59,7 +57,6 @@ export function SettingsPage({ data, profile, reload }: { data: ArcData; profile
       {tab === 'print' && <JsonSetting title="列印設定" group="print" settingKey="fields" data={data} profile={profile} reload={reload} />}
       {tab === 'stations' && <ContactSettings title="移民署服務站" table="immigration_service_stations" rows={data.serviceStations} profile={profile} reload={reload} />}
       {tab === 'taskForces' && <ContactSettings title="專勤隊聯絡資訊" table="task_force_contacts" rows={data.taskForces} profile={profile} reload={reload} />}
-      {tab === 'announcements' && <div className="settings-embedded-page"><AnnouncementsPage data={data} profile={profile} reload={reload} /></div>}
       {tab === 'exportData' && <div className="settings-embedded-page"><ExportPage data={data} /></div>}
       {tab === 'brokerAccounts' && <div className="settings-embedded-page"><BrokersAccountsPage data={data} profile={profile} reload={reload} /></div>}
       {tab === 'deleted' && <DeletedRecords data={data} />}
@@ -234,21 +231,47 @@ function PeopleSettings({ data, profile, reload }: { data: ArcData; profile: Pro
 function ApplicationItemSettings({ data, profile, reload }: { data: ArcData; profile: Profile | null; reload: () => Promise<void> }) {
   const { pushToast } = useToast();
   const [editing, setEditing] = useState<Partial<ApplicationItem> | null>(null);
-  async function save() {
-    if (!editing?.name) return pushToast({ type: 'warning', title: '請輸入送件項目名稱' });
-    await upsertSettingTable('application_items', editing, profile, '送件項目設定');
-    pushToast({ type: 'success', title: '已儲存' });
-    setEditing(null);
-    await reload();
+  const [amountText, setAmountText] = useState('');
+  const [saving, setSaving] = useState(false);
+  function edit(item: Partial<ApplicationItem>) {
+    setEditing(item);
+    setAmountText(item.default_amount == null ? '' : String(item.default_amount));
   }
-  const fields = editing ? <Modal title="送件項目設定" onClose={() => setEditing(null)}><div className="form-grid two-col"><TextField label="送件項目名稱" value={editing.name} onChange={(v) => setEditing({ ...editing, name: v })} /><TextField label="預設金額" value={String(editing.default_amount ?? 0)} onChange={(v) => setEditing({ ...editing, default_amount: parseMoney(v) ?? 0 })} />{['is_enabled','requires_payment','enters_fax_pickup','enters_finance','included_in_stats','requires_ic_card','requires_old_card'].map((key) => <BoolField key={key} label={labelForItemKey(key)} checked={Boolean((editing as Record<string, unknown>)[key])} onChange={(v) => setEditing({ ...editing, [key]: v })} />)}</div><div className="form-actions"><button className="primary-button" onClick={save}>儲存</button></div></Modal> : null;
-  return <CrudCard title="送件項目設定" onNew={() => setEditing({ name: '', default_amount: 0, is_enabled: true, requires_payment: true, enters_fax_pickup: true, enters_finance: true, included_in_stats: true, requires_ic_card: true, requires_old_card: false, sort_order: data.applicationItems.length + 1 })}>
+  async function save() {
+    if (!editing?.name?.trim()) return pushToast({ type: 'warning', title: '請輸入送件項目名稱' });
+    const manual = editing.default_amount === null;
+    const amount = manual ? null : parseMoney(amountText);
+    if (!manual && (!amountText.trim() || amount === null || !Number.isFinite(amount) || amount < 0)) {
+      return pushToast({ type: 'warning', title: '請輸入有效的預設金額，或勾選手動輸入金額。' });
+    }
+    if (saving) return;
+    setSaving(true);
+    try {
+      await upsertSettingTable('application_items', { ...editing, name: editing.name.trim(), default_amount: amount }, profile, '送件項目設定');
+      pushToast({ type: 'success', title: '已儲存' });
+      setEditing(null);
+      await reload();
+    } catch (error) {
+      pushToast({ type: 'error', title: '儲存失敗', message: error instanceof Error ? error.message : '請稍後再試' });
+    } finally {
+      setSaving(false);
+    }
+  }
+  const fields = editing ? <Modal title="送件項目設定" onClose={() => !saving && setEditing(null)}>
+    <div className="form-grid two-col">
+      <TextField label="送件項目名稱" value={editing.name} onChange={(value) => setEditing({ ...editing, name: value })} />
+      <BoolField label="手動輸入金額（不預帶金額）" checked={editing.default_amount === null} onChange={(value) => setEditing({ ...editing, default_amount: value ? null : 0 })} />
+      {editing.default_amount !== null ? <TextField label="預設金額" value={amountText} onChange={setAmountText} /> : null}
+      {['is_enabled','requires_payment','enters_fax_pickup','enters_finance','included_in_stats','requires_ic_card','requires_old_card'].map((key) => <BoolField key={key} label={labelForItemKey(key)} checked={Boolean((editing as Record<string, unknown>)[key])} onChange={(value) => setEditing({ ...editing, [key]: value })} />)}
+    </div><div className="form-actions"><button className="primary-button" disabled={saving} onClick={save}>{saving ? '儲存中…' : '儲存'}</button></div>
+  </Modal> : null;
+  return <CrudCard title="送件項目設定" onNew={() => edit({ name: '', default_amount: 0, is_enabled: true, requires_payment: true, enters_fax_pickup: true, enters_finance: true, included_in_stats: true, requires_ic_card: true, requires_old_card: false, sort_order: data.applicationItems.length + 1 })}>
     <DataTable columns={[
       { key: 'name', title: '送件項目名稱', render: (row: ApplicationItem) => row.name },
-      { key: 'amount', title: '預設金額', render: (row: ApplicationItem) => formatMoney(row.default_amount) },
+      { key: 'amount', title: '預設金額', render: (row: ApplicationItem) => row.default_amount === null ? '手動輸入' : formatMoney(row.default_amount) },
       { key: 'flags', title: '規則', render: (row: ApplicationItem) => `${row.requires_payment ? '需繳費 ' : ''}${row.enters_fax_pickup ? '進傳真/領件 ' : ''}${row.enters_finance ? '進財務 ' : ''}${row.included_in_stats ? '列統計' : ''}` },
       { key: 'cards', title: 'IC/舊卡', render: (row: ApplicationItem) => `${row.requires_ic_card ? 'IC卡 ' : ''}${row.requires_old_card ? '舊卡' : ''}` },
-      { key: 'action', title: '操作', render: (row: ApplicationItem) => <SettingActions row={row} table="application_items" pageName="送件項目設定" profile={profile} reload={reload} onEdit={() => setEditing(row)} /> }
+      { key: 'action', title: '操作', render: (row: ApplicationItem) => <SettingActions row={row} table="application_items" pageName="送件項目設定" profile={profile} reload={reload} onEdit={() => edit(row)} /> }
     ]} rows={data.applicationItems} rowKey={(row) => row.id} />{fields}</CrudCard>;
 }
 

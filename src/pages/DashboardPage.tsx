@@ -1,13 +1,8 @@
-import { FormEvent, useMemo, useState } from 'react';
-import { upsertAnnouncement } from '../api/repository';
-import { getVisibleAnnouncements } from '../components/AnnouncementBanner';
+import type { ArcData, Profile } from '../types';
 import { PageHeader } from '../components/PageHeader';
-import { useToast } from '../context/ToastContext';
-import type { AnnouncementItem, ArcData, Profile } from '../types';
 import { monthKey, todayTaipei, taipeiWeekday } from '../utils/date';
 import { IconImage } from '../utils/icons';
 import { formatMoney } from '../utils/number';
-import { canManageAnnouncements } from '../utils/permissions';
 import { APP_UPDATED_AT, APP_UPDATE_NOTE, APP_VERSION } from '../utils/version';
 
 const reminderItems = [
@@ -15,105 +10,6 @@ const reminderItems = [
   { title: '週二傳真', content: '確認收件編號、外字五碼與收據順序後，準備傳真。', weekday: 2, dayText: '每週二' },
   { title: '週四領件', content: '依領件日排序，列印傳真領件單與簽收單。', weekday: 4, dayText: '每週四' }
 ];
-
-function DashboardAnnouncementEditor({
-  announcements,
-  profile,
-  reload
-}: {
-  announcements: AnnouncementItem[];
-  profile: Profile | null;
-  reload: () => Promise<void>;
-}) {
-  const { pushToast } = useToast();
-  const canManage = canManageAnnouncements(profile?.role);
-  const visible = useMemo(() => getVisibleAnnouncements(announcements, '總覽'), [announcements]);
-  const current = visible[0] ?? announcements.find((item) => item.display_pages?.includes('總覽') && !item.deleted_at) ?? null;
-  const displayDate = current?.start_date || todayTaipei();
-  const displayContent = current?.content || '';
-  const [isEditing, setIsEditing] = useState(false);
-  const [draftDate, setDraftDate] = useState(displayDate);
-  const [draftContent, setDraftContent] = useState(displayContent);
-
-  function startEdit() {
-    if (!canManage) {
-      pushToast({ type: 'warning', title: '您沒有修改公告事項的權限。' });
-      return;
-    }
-    setDraftDate(displayDate);
-    setDraftContent(displayContent);
-    setIsEditing(true);
-  }
-
-  function cancelEdit() {
-    setDraftDate(displayDate);
-    setDraftContent(displayContent);
-    setIsEditing(false);
-  }
-
-  async function save(event: FormEvent) {
-    event.preventDefault();
-    if (!canManage) {
-      pushToast({ type: 'warning', title: '您沒有修改公告事項的權限。' });
-      return;
-    }
-    if (!draftDate) {
-      pushToast({ type: 'warning', title: '請選擇公告日期' });
-      return;
-    }
-    const content = draftContent.trim();
-    try {
-      await upsertAnnouncement({
-        ...(current ?? {}),
-        title: current?.title || '總覽公告',
-        content,
-        start_date: draftDate,
-        end_date: current?.end_date || null,
-        icon: current?.icon || '公告事項',
-        is_enabled: Boolean(content),
-        is_pinned: current?.is_pinned ?? true,
-        display_pages: Array.from(new Set([...(current?.display_pages ?? []), '總覽']))
-      }, profile);
-      pushToast({ type: 'success', title: '總覽公告已更新' });
-      setIsEditing(false);
-      await reload();
-    } catch (err) {
-      pushToast({ type: 'error', title: '公告儲存失敗', message: err instanceof Error ? err.message : '請稍後再試' });
-    }
-  }
-
-  return (
-    <section className="dashboard-announcement-card" aria-label="總覽公告事項">
-      <div className="dashboard-announcement-head">
-        <h2>公告事項</h2>
-        {canManage && !isEditing ? <button type="button" className="secondary-button mini" onClick={startEdit}>編輯公告</button> : null}
-      </div>
-      {isEditing ? (
-        <form className="dashboard-announcement-form" onSubmit={save}>
-          <label>
-            <span>公告日期</span>
-            <input type="date" value={draftDate} onChange={(event) => setDraftDate(event.target.value)} required />
-          </label>
-          <label>
-            <span>公告內容</span>
-            <textarea value={draftContent} onChange={(event) => setDraftContent(event.target.value)} rows={4} placeholder="請輸入公告內容，可使用多行文字" />
-          </label>
-          <div className="form-actions compact-actions">
-            <button className="primary-button" type="submit">儲存公告</button>
-            <button className="secondary-button" type="button" onClick={cancelEdit}>取消</button>
-          </div>
-        </form>
-      ) : displayContent ? (
-        <div className="dashboard-announcement-display">
-          <div><span>公告日期：</span><strong>{displayDate}</strong></div>
-          <p><span>公告內容：</span>{displayContent}</p>
-        </div>
-      ) : (
-        <p className="dashboard-announcement-empty">目前沒有公告事項</p>
-      )}
-    </section>
-  );
-}
 
 export function DashboardPage({ data, profile, reload }: { data: ArcData; profile: Profile | null; reload: () => Promise<void> }) {
   const pendingPayment = data.cases.filter((item) => item.status === 'pending_payment').length;
@@ -139,7 +35,6 @@ export function DashboardPage({ data, profile, reload }: { data: ArcData; profil
   return (
     <div className="page-content">
       <div className="dashboard-header-row"><PageHeader title="總覽" description={`今日：${today}（Asia/Taipei）`} /><div className="version-pill"><strong>目前版本：{APP_VERSION}</strong><span>更新日期：{APP_UPDATED_AT}</span><small>{APP_UPDATE_NOTE}</small></div></div>
-      <DashboardAnnouncementEditor announcements={data.announcements} profile={profile} reload={reload} />
       {profile?.role === 'finance' ? (
         <div className="dashboard-grid finance-dashboard-grid">
           <div className="stat-card icon-stat-card"><IconImage name="財務對帳確認" size={28} /><span>待對帳批次數</span><strong>{pendingBatch}</strong></div>

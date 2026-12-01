@@ -1482,3 +1482,62 @@ input[type="checkbox"] {
   .finance-confirm-metrics, .finance-selected-metrics { flex-direction:column; gap:10px; }
   .single-case-actions { align-items:stretch; flex-direction:column; }
 }
+
+/* Registration: compact desktop form, responsive fields, editable batch defaults. */
+.case-registration-page .registration-card { padding: 26px; background: #fff; border: 1px solid #e4e9f0; }
+.case-registration-page fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
+.case-registration-page .registration-fields { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 24px 18px; }
+.case-registration-page .registration-field { display: flex; flex-direction: column; gap: 9px; min-width: 0; }
+.case-registration-page .registration-field > span { font-size: 14px; font-weight: 700; color: #315985; }
+.case-registration-page input, .case-registration-page select { width: 100%; min-width: 0; min-height: 44px; border-color: #d8e0ea; background-color: #fff; border-radius: 8px; }
+.case-registration-page input:focus, .case-registration-page select:focus { border-color: #315f93; outline: 2px solid #dbeafe; outline-offset: 1px; }
+.case-registration-page .registration-brokers { display: flex; gap: 5px; min-width: 0; }
+.case-registration-page .registration-brokers button { flex: 1; min-width: 0; min-height: 44px; padding: 8px 6px; border: 1px solid #d5deea; border-radius: 8px; background: #fff; color: #536276; font-size: 14px; white-space: nowrap; }
+.case-registration-page .registration-brokers button.selected { background: #315f93; color: #fff; border-color: #315f93; }
+.case-registration-page .registration-brokers button:hover { border-color: #315f93; }
+.case-registration-page .registration-date, .case-registration-page .registration-quantity { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.case-registration-page .registration-date button { padding: 8px 10px; white-space: nowrap; min-height: 44px; }
+.case-registration-page .registration-quantity span { color: #607087; padding-right: 7px; }
+.case-registration-page .registration-actions { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-top: 26px; padding-top: 20px; border-top: 1px solid #e8edf4; }
+.case-registration-page .registration-actions > div { display: flex; gap: 10px; flex-wrap: wrap; }
+.case-registration-page .registration-actions button { min-height: 44px; padding: 10px 22px; }
+.case-registration-page .registration-batch-defaults { display: grid; grid-template-columns: minmax(240px, 2fr) minmax(130px, 1fr) auto minmax(200px, 2fr); align-items: end; gap: 18px; padding: 20px 0; border-bottom: 1px solid #e8edf4; }
+.case-registration-page .registration-batch-defaults > button { min-height: 44px; }
+.case-registration-page .registration-batch-defaults p { margin: 0; padding-bottom: 10px; color: #68788b; font-size: 13px; line-height: 1.6; }
+.case-registration-page .registration-table-heading { display: flex; align-items: center; gap: 12px; margin: 20px 0 12px; color: #315985; }
+.case-registration-page .registration-table-heading span { flex: 1; color: #68788b; font-size: 13px; }
+.case-registration-page .registration-table-wrap { border: 1px solid #e1e7ee; border-radius: 10px; }
+.case-registration-page .registration-batch-table { min-width: 1450px; table-layout: fixed; }
+.case-registration-page .registration-batch-table th, .case-registration-page .registration-batch-table td { padding: 9px 7px; border-color: #e8edf4; }
+.case-registration-page .registration-batch-table th { background: #f3f6fa; }
+.case-registration-page .registration-batch-table tr:hover td { background: #f8faff; }
+.case-registration-page .registration-batch-table th:nth-child(1) { width: 40px; }
+.case-registration-page .registration-batch-table th:nth-child(2) { width: 180px; }
+.case-registration-page .registration-batch-table th:nth-child(3), .case-registration-page .registration-batch-table th:nth-child(4) { width: 160px; }
+.case-registration-page .registration-batch-table th:nth-child(5), .case-registration-page .registration-batch-table th:nth-child(6) { width: 135px; }
+.case-registration-page .registration-batch-table th:nth-child(7) { width: 120px; }
+.case-registration-page .registration-batch-table th:nth-child(8) { width: 240px; }
+.case-registration-page .registration-batch-table th:nth-child(9) { width: 115px; }
+.case-registration-page .registration-batch-table th:nth-child(10) { width: 105px; }
+.case-registration-page .registration-batch-table th:nth-child(11) { width: 60px; }
+.case-registration-page .inline-error { margin-top: 16px; }
+.case-registration-page .cell-error { white-space: normal; margin-top: 6px; font-size: 12px; }
+.case-registration-page fieldset:disabled { opacity: .7; }
+@media (max-width: 1200px) {
+  .case-registration-page .registration-fields { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .case-registration-page .registration-batch-defaults { grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) auto; }
+  .case-registration-page .registration-batch-defaults p { grid-column: 1 / -1; padding: 0; }
+}
+@media (max-width: 760px) {
+  .case-registration-page .registration-card { padding: 18px; }
+  .case-registration-page .registration-fields { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px 12px; }
+  .case-registration-page .registration-batch-defaults { grid-template-columns: minmax(0, 1fr); }
+  .case-registration-page .registration-table-heading { flex-wrap: wrap; }
+  .case-registration-page .registration-table-heading span { flex-basis: 100%; order: 3; }
+  .case-registration-page .registration-actions { align-items: stretch; flex-wrap: wrap; }
+}
+@media (max-width: 480px) {
+  .case-registration-page .registration-fields { grid-template-columns: minmax(0, 1fr); }
+  .case-registration-page .registration-actions > div { width: 100%; }
+  .case-registration-page .registration-actions > div button { flex: 1; padding: 10px 12px; }
+}

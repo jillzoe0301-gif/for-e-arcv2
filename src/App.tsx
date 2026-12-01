@@ -18,7 +18,6 @@ import { BrokersAccountsPage } from './pages/BrokersAccountsPage';
 import { AgencyContactsPage } from './pages/AgencyContactsPage';
 import { AuditLogsPage } from './pages/AuditLogsPage';
 import { SettingsPage } from './pages/SettingsPage';
-import { AnnouncementsPage } from './pages/AnnouncementsPage';
 import type { PageKey } from './types';
 import { canAccessPage } from './utils/permissions';
 
@@ -60,7 +59,6 @@ export function App() {
       case 'caseSearch': return <CaseSearchPage data={data} profile={profile} reload={reload} />;
       case 'stats': return <StatsPage data={data} />;
       case 'export': return <ExportPage data={data} />;
-      case 'announcements': return <AnnouncementsPage data={data} profile={profile} reload={reload} />;
       case 'brokersAccounts': return <BrokersAccountsPage data={data} profile={profile} reload={reload} />;
       case 'serviceStations': return <AgencyContactsPage serviceStations={data.serviceStations} taskForces={data.taskForces} />;
       case 'taskForces': return <AgencyContactsPage serviceStations={data.serviceStations} taskForces={data.taskForces} />;

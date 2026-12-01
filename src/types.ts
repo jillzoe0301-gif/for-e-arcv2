@@ -15,8 +15,7 @@ export type PageKey =
   | 'serviceStations'
   | 'taskForces'
   | 'auditLogs'
-  | 'settings'
-  | 'announcements';
+  | 'settings';
 
 export type CaseStatus =
   | 'pending_payment'
@@ -88,7 +87,8 @@ export interface BankAccount {
 export interface ApplicationItem {
   id: string;
   name: string;
-  default_amount: number;
+  /** null means the registrant must enter an amount. Zero is an explicit default. */
+  default_amount: number | null;
   is_enabled: boolean;
   requires_payment: boolean;
   enters_fax_pickup: boolean;
