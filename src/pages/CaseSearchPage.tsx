@@ -1,4 +1,4 @@
-import { CSSProperties, Fragment, useMemo, useState } from 'react';
+import { Fragment, useMemo, useState } from 'react';
 import { deleteArcCase, updateCaseFromCaseSearch } from '../api/repository';
 import { Modal } from '../components/Modal';
 import { PageHeader } from '../components/PageHeader';
@@ -6,11 +6,11 @@ import { SearchInput } from '../components/SearchInput';
 import { CaseStatusBadge } from '../components/StatusBadge';
 import { useToast } from '../context/ToastContext';
 import type { ArcCase, ArcData, CaseStatus, Profile } from '../types';
-import { formatDate, parseDateLoose } from '../utils/date';
+import { addDays, formatDate, parseDateLoose, todayTaipei } from '../utils/date';
 import { formatMoney, parseMoney } from '../utils/number';
 import { canDeleteData } from '../utils/permissions';
 import { rowMatchesKeyword } from '../utils/search';
-import { staffSearchNames } from '../utils/personNames';
+import { staffFullName, staffSearchNames } from '../utils/personNames';
 import { caseStatusLabels } from '../utils/status';
 
 type CaseEditForm = {
@@ -57,17 +57,10 @@ function toEditForm(row: ArcCase): CaseEditForm {
   };
 }
 
-const blockStyle: CSSProperties = { display: 'grid', gap: 4, alignContent: 'start' };
-const cellSectionStyle: CSSProperties = { display: 'grid', gap: 5, alignContent: 'start', minHeight: 62, minWidth: 0 };
-const tinyTextStyle: CSSProperties = { fontSize: 12, color: '#7b8494', fontWeight: 700, lineHeight: 1.35, whiteSpace: 'nowrap' };
-const strongTextStyle: CSSProperties = { fontSize: 13, color: '#1f2d3d', fontWeight: 800, lineHeight: 1.35, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' };
-const caseNoStyle: CSSProperties = { fontSize: 11, color: '#7b8494', fontWeight: 700, letterSpacing: '.1px', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' };
-const nameLineStyle: CSSProperties = { fontSize: 13, fontWeight: 900, color: '#1f2d3d', lineHeight: 1.4, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' };
-const subLineStyle: CSSProperties = { fontSize: 11, color: '#738098', lineHeight: 1.35, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' };
-const itemNameStyle: CSSProperties = { fontSize: 13, fontWeight: 900, color: '#315985', lineHeight: 1.35, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' };
-const amountStyle: CSSProperties = { fontSize: 18, fontWeight: 900, color: '#27548A', letterSpacing: '.1px', whiteSpace: 'nowrap' };
-const actionButtonStyle: CSSProperties = { width: '100%', minWidth: 0, justifyContent: 'center', paddingLeft: 6, paddingRight: 6 };
-const inlineValueStyle: CSSProperties = { display: 'grid', gridTemplateColumns: 'auto minmax(0, 1fr)', alignItems: 'baseline', gap: 5, whiteSpace: 'nowrap', minWidth: 0 };
+const MAIN_STATUSES: CaseStatus[] = ['pending_payment', 'paid', 'pending_pickup', 'completed'];
+const OTHER_STATUSES = (Object.keys(caseStatusLabels) as CaseStatus[]).filter((value) => !MAIN_STATUSES.includes(value));
+type DateFilter = 'all' | 'today' | 'month' | 'lastMonth' | 'custom';
+function displayDate(value?: string | null) { return formatDate(value).replace(/-/g, '/'); }
 
 export function CaseSearchPage({ data, profile, reload }: { data: ArcData; profile: Profile | null; reload: () => Promise<void> }) {
   const { pushToast } = useToast();
@@ -78,6 +71,25 @@ export function CaseSearchPage({ data, profile, reload }: { data: ArcData; profi
   const [editingCase, setEditingCase] = useState<ArcCase | null>(null);
   const [editForm, setEditForm] = useState<CaseEditForm | null>(null);
   const [saving, setSaving] = useState(false);
+  const [dateFilter, setDateFilter] = useState<DateFilter>('all');
+  const [dateFrom, setDateFrom] = useState('');
+  const [dateTo, setDateTo] = useState('');
+  const [sortDirection, setSortDirection] = useState<'desc' | 'asc'>('desc');
+  const [expandedIds, setExpandedIds] = useState<Set<string>>(new Set());
+  const [actionCase, setActionCase] = useState<ArcCase | null>(null);
+  const [searchGeneration, setSearchGeneration] = useState(0);
+  const today = todayTaipei();
+  const dateRange = useMemo(() => {
+    if (dateFilter === 'today') return [today, today];
+    if (dateFilter === 'month') return [today.slice(0, 7) + '-01', addDays(addDays(today.slice(0, 7) + '-01', 32).slice(0, 7) + '-01', -1)];
+    if (dateFilter === 'lastMonth') {
+      const end = addDays(today.slice(0, 7) + '-01', -1);
+      return [end.slice(0, 7) + '-01', end];
+    }
+    return dateFilter === 'custom' ? [dateFrom, dateTo] : ['', ''];
+  }, [dateFilter, dateFrom, dateTo, today]);
+  const invalidDateRange = Boolean(dateRange[0] && dateRange[1] && dateRange[0] > dateRange[1]);
+
 
   const latestFaxPlanByCaseId = useMemo(() => {
     const map = new Map<string, (typeof data.faxPickupItems)[number]>();
@@ -94,14 +106,21 @@ export function CaseSearchPage({ data, profile, reload }: { data: ArcData; profi
 
   const handlerOptions = useMemo(() => Array.from(new Set(
     data.cases
-      .map((row) => String(row.handler_name ?? '').trim())
+      .filter((row) => !row.deleted_at)
+      .map((row) => staffFullName(row.handler_name))
       .filter(Boolean)
   )).sort((a, b) => a.localeCompare(b, 'zh-Hant')), [data.cases]);
 
-  const rows = useMemo(() => {
-    const filtered = data.cases
-      .filter((caseRow) => !status || caseRow.status === status)
-      .filter((caseRow) => !handlerFilter || String(caseRow.handler_name ?? '').trim() === handlerFilter)
+  // Status counts share the search, handler and date filters, but not the selected status.
+  const matchingRows = useMemo(() => data.cases
+      .filter((caseRow) => !caseRow.deleted_at)
+      .filter((caseRow) => !handlerFilter || staffFullName(caseRow.handler_name) === handlerFilter)
+      .filter((caseRow) => {
+        if (invalidDateRange) return false;
+        if (!dateRange[0] && !dateRange[1]) return true;
+        const date = parseDateLoose(caseRow.application_date);
+        return Boolean(date && (!dateRange[0] || date >= dateRange[0]) && (!dateRange[1] || date <= dateRange[1]));
+      })
       .filter((caseRow) => {
         const faxPlan = latestFaxPlanByCaseId.get(caseRow.id);
         return rowMatchesKeyword(keyword, [
@@ -122,15 +141,29 @@ export function CaseSearchPage({ data, profile, reload }: { data: ArcData; profi
           caseRow.note,
           caseRow.old_card_checked ? '舊卡' : ''
         ]);
-      });
+      }), [data.applicationItems, data.batches, data.cases, handlerFilter, keyword, latestFaxPlanByCaseId, dateRange, invalidDateRange]);
 
-    if (!sortByEmployer) return filtered;
-    return [...filtered].sort((a, b) =>
-      String(a.employer_name ?? '').localeCompare(String(b.employer_name ?? ''), 'zh-Hant', { numeric: true }) ||
-      String(a.application_date ?? '').localeCompare(String(b.application_date ?? '')) ||
-      String(a.worker_name ?? '').localeCompare(String(b.worker_name ?? ''), 'zh-Hant', { numeric: true })
-    );
-  }, [data.applicationItems, data.batches, data.cases, handlerFilter, keyword, latestFaxPlanByCaseId, sortByEmployer, status]);
+  const statusCounts = useMemo(() => {
+    const counts = new Map<CaseStatus, number>();
+    matchingRows.forEach((row) => counts.set(row.status, (counts.get(row.status) ?? 0) + 1));
+    return counts;
+  }, [matchingRows]);
+  const rows = useMemo(() => matchingRows.filter((row) => !status || row.status === status).sort((a, b) => {
+    const employerOrder = sortByEmployer ? String(a.employer_name ?? '').trim().localeCompare(String(b.employer_name ?? '').trim(), 'zh-Hant', { numeric: true }) : 0;
+    if (employerOrder) return employerOrder;
+    const aDate = parseDateLoose(a.application_date), bDate = parseDateLoose(b.application_date);
+    if (!aDate || !bDate) return aDate ? -1 : bDate ? 1 : a.case_no.localeCompare(b.case_no);
+    return (sortDirection === 'desc' ? -1 : 1) * (aDate.localeCompare(bDate) || a.case_no.localeCompare(b.case_no, 'zh-Hant', { numeric: true }));
+  }), [matchingRows, status, sortByEmployer, sortDirection]);
+
+  function clearFilters() {
+    setKeyword(''); setStatus(''); setHandlerFilter(''); setDateFilter('all'); setDateFrom(''); setDateTo('');
+    // Remount to cancel any pending debounced search before clearing all filters.
+    setSearchGeneration((value) => value + 1);
+  }
+  function toggleExpanded(id: string) {
+    setExpandedIds((current) => { const next = new Set(current); if (next.has(id)) next.delete(id); else next.add(id); return next; });
+  }
 
   const employerCounts = useMemo(() => {
     const counts = new Map<string, number>();
@@ -162,6 +195,7 @@ export function CaseSearchPage({ data, profile, reload }: { data: ArcData; profi
       pushToast({ type: 'warning', title: '請先登入。' });
       return;
     }
+    setActionCase(null);
     setEditingCase(row);
     setEditForm(toEditForm(row));
   }
@@ -268,254 +302,114 @@ export function CaseSearchPage({ data, profile, reload }: { data: ArcData; profi
   }
 
   function statusCell(row: ArcCase) {
-    if (row.status === 'pending_pickup' && (row.note?.includes('不需繳費') || row.note?.includes('由居留證繳費頁面手動移入'))) {
-      return <span className="status-badge status-pending_pickup">不需繳費 / 待加入預計領件</span>;
+    let note = '';
+    if (row.status === 'pending_pickup') {
+      if (row.note?.includes('不需繳費') || row.note?.includes('由居留證繳費頁面手動移入')) note = '不需繳費';
+      else if (row.note?.includes('補登')) note = '補登';
+      else if (row.note?.includes('現場申請')) note = '現場申請';
     }
-    if (row.status === 'pending_pickup' && row.note?.includes('補登')) {
-      return <span className="status-badge status-pending_pickup">補登 / 待加入預計領件</span>;
-    }
-    if (row.status === 'pending_pickup' && row.note?.includes('現場申請')) {
-      return <span className="status-badge status-pending_pickup">現場申請 / 待傳真領件</span>;
-    }
-    return <CaseStatusBadge status={row.status} />;
+    return <div className="case-query-status"><CaseStatusBadge status={row.status} />{note ? <small>{note}</small> : null}</div>;
   }
 
-  function brokerName(row: ArcCase) {
-    return data.brokers.find((item) => item.id === row.broker_id)?.name ?? '';
-  }
+  function brokerName(row: ArcCase) { return data.brokers.find((item) => item.id === row.broker_id)?.name ?? ''; }
+  function applicationItemName(row: ArcCase) { return data.applicationItems.find((item) => item.id === row.application_item_id)?.name ?? ''; }
+  function paymentHandlerName(row: ArcCase) { return staffFullName(data.batches.find((item) => item.id === row.payment_batch_id)?.payer_name); }
 
-  function applicationItemName(row: ArcCase) {
-    return data.applicationItems.find((item) => item.id === row.application_item_id)?.name ?? '';
+  function expectedPickupDate(row: ArcCase) {
+    if (!['pending_pickup', 'not_received'].includes(row.status)) return null;
+    const plan = latestFaxPlanByCaseId.get(row.id);
+    return row.expected_pickup_date || (row.pickup_status === 'pending' && plan?.status === 'pending' ? plan.expected_pickup_date : null);
   }
-
-  function paymentHandlerName(row: ArcCase) {
-    const batch = data.batches.find((item) => item.id === row.payment_batch_id);
-    return batch?.payer_name ?? '';
+  function actualPickupDate(row: ArcCase) {
+    return row.status === 'completed' ? row.pickup_date || row.expected_pickup_date : null;
   }
-
-  function labeledValue(label: string, value: string) {
-    return (
-      <div style={inlineValueStyle} title={`${label}：${value || '—'}`}>
-        <span style={tinyTextStyle}>{label}</span>
-        <span style={strongTextStyle}>{value || '—'}</span>
-      </div>
-    );
+  function pickupCell(row: ArcCase) {
+    if (row.status === 'completed') return <div className="case-query-pickup"><small>已領件</small><span>{displayDate(actualPickupDate(row)) || '日期未填'}</span></div>;
+    const date = expectedPickupDate(row);
+    if (date) return <div className="case-query-pickup"><small>預計領件</small><span>{displayDate(date)}</span></div>;
+    return <span className="case-query-muted">{['pending_payment', 'paid', 'pending_pickup', 'not_received'].includes(row.status) ? '待排定' : '—'}</span>;
   }
-
-  const columns = [
-    {
-      key: 'status',
-      title: '狀態',
-      render: (row: ArcCase) => <div style={{ display: 'flex', alignItems: 'center', minHeight: 56, whiteSpace: 'nowrap' }}>{statusCell(row)}</div>
-    },
-    {
-      key: 'broker',
-      title: '仲介',
-      render: (row: ArcCase) => <div style={{ display: 'flex', alignItems: 'center', minHeight: 56, fontWeight: 800, color: '#315985', whiteSpace: 'nowrap' }}>{brokerName(row)}</div>
-    },
-    {
-      key: 'case_info',
-      title: '案件資料',
-      render: (row: ArcCase) => (
-        <div style={cellSectionStyle}>
-          <div style={caseNoStyle} title={row.case_no}>{row.case_no}</div>
-          <div style={nameLineStyle} title={`${row.employer_name} / ${row.worker_name}`}>{row.employer_name} / {row.worker_name}</div>
-          <div style={subLineStyle} title={`團號：${row.group_no || '—'}`}>團號：{row.group_no || '—'}</div>
-        </div>
-      )
-    },
-    {
-      key: 'handler_meta',
-      title: '送件承辦 / 繳費承辦',
-      render: (row: ArcCase) => (
-        <div style={cellSectionStyle}>
-          {labeledValue('送件承辦', row.handler_name || '—')}
-          {labeledValue('繳費承辦', paymentHandlerName(row) || '—')}
-        </div>
-      )
-    },
-    {
-      key: 'receipt_meta',
-      title: '收件資料',
-      render: (row: ArcCase) => (
-        <div style={cellSectionStyle}>
-          {labeledValue('收件編號', row.receipt_no || '—')}
-          {labeledValue('外字五碼', row.foreign_no_last5 || '—')}
-          {labeledValue('經手人編號', row.handler_last4 || '—')}
-        </div>
-      )
-    },
-    {
-      key: 'item_amount',
-      title: '申請項目 / 金額',
-      render: (row: ArcCase) => (
-        <div style={cellSectionStyle}>
-          <div style={itemNameStyle} title={applicationItemName(row) || '—'}>{applicationItemName(row) || '—'}</div>
-          <div style={amountStyle} title={formatMoney(row.amount)}>{formatMoney(row.amount)}</div>
-          <div style={subLineStyle} title={`張數：${row.copy_count ?? 1}${(row.old_card_checked ?? data.applicationItems.find((item) => item.id === row.application_item_id)?.requires_old_card) ? '｜舊卡：V' : ''}`}>張數：{row.copy_count ?? 1}{(row.old_card_checked ?? data.applicationItems.find((item) => item.id === row.application_item_id)?.requires_old_card) ? '｜舊卡：V' : ''}</div>
-        </div>
-      )
-    },
-    {
-      key: 'apply_pay_dates',
-      title: '申請日 / 收費日期',
-      render: (row: ArcCase) => (
-        <div style={cellSectionStyle}>
-          {labeledValue('申請日', formatDate(row.application_date) || '—')}
-          {labeledValue('收費日期', formatDate(row.payment_date) || '—')}
-        </div>
-      )
-    },
-    {
-      key: 'fax_pickup_dates',
-      title: '傳真日 / 領件日',
-      render: (row: ArcCase) => (
-        <div style={cellSectionStyle}>
-          {labeledValue('傳真日', formatDate(row.fax_date) || '—')}
-          {labeledValue('領件日', formatDate(row.pickup_date ?? (row.status === 'completed' ? row.expected_pickup_date : null)) || '—')}
-        </div>
-      )
-    },
-    {
-      key: 'actions',
-      title: '操作',
-      render: (row: ArcCase) => (
-        <div style={{ display: 'grid', gap: 8, alignContent: 'start', justifyItems: 'start', minWidth: 0, width: '100%' }}>
-          {profile ? (
-            <button type="button" className="secondary-button mini" style={actionButtonStyle} onClick={() => openEdit(row)}>
-              修改
-            </button>
-          ) : null}
-          {canDeleteData(profile?.role) ? (
-            <button type="button" className="danger-button mini" style={actionButtonStyle} onClick={() => remove(row)}>
-              刪除
-            </button>
-          ) : null}
-        </div>
-      )
-    }
-  ];
+  function detail(label: string, value: string) {
+    return <div><dt>{label}</dt><dd>{value || '未填'}</dd></div>;
+  }
 
   return (
-    <div className="page-content">
-      <PageHeader title="案件查詢" description="可搜尋案件編號、雇主、工人、團號、申請項目、收件編號、外字五碼、送件承辦與繳費承辦。" />
-      <section className="card full-width-card">
-        <div className="search-toolbar finance-toolbar">
-          <SearchInput id="caseSearchInput" value={keyword} onCommit={setKeyword} placeholder="案件編號 / 雇主 / 工人 / 團號 / 申請項目 / 收件編號 / 外字五碼 / 送件承辦 / 繳費承辦" />
-          <label className="inline-field"><span>狀態</span><select value={status} onChange={(e) => setStatus(e.target.value as CaseStatus | '')}><option value="">全部狀態</option>{Object.entries(caseStatusLabels).map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select></label>
+    <div className="page-content case-query-page">
+      <PageHeader title="案件查詢" description="快速找到案件，清楚掌握目前進度。" />
+      <section className="card full-width-card case-query-card">
+        <div className="case-query-search-row">
+          <div className="case-query-search"><label className="case-query-sr-only" htmlFor="caseSearchInput">搜尋案件</label><SearchInput key={searchGeneration} id="caseSearchInput" value={keyword} onCommit={setKeyword} placeholder="搜尋雇主、工人、案件編號、收件編號…" /></div>
+          <label className="case-query-date-filter"><span>申請日期</span><select aria-label="申請日期" value={dateFilter} onChange={(e) => setDateFilter(e.target.value as DateFilter)}><option value="all">全部日期</option><option value="today">今天</option><option value="month">本月</option><option value="lastMonth">上月</option><option value="custom">自訂區間</option></select></label>
+          <button type="button" className="secondary-button" onClick={clearFilters}>清除篩選</button>
         </div>
-
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', margin: '-2px 0 14px' }}>
-          <button
-            type="button"
-            className={sortByEmployer ? 'primary-button mini' : 'secondary-button mini'}
-            onClick={() => setSortByEmployer((current) => !current)}
-          >
-            {sortByEmployer ? '✓ 依雇主排序' : '依雇主排序'}
-          </button>
-          <span style={{ color: '#7b8494', fontSize: 12, fontWeight: 800, marginLeft: 4 }}>送件承辦</span>
-          <button
-            type="button"
-            className={!handlerFilter ? 'primary-button mini' : 'secondary-button mini'}
-            onClick={() => setHandlerFilter('')}
-          >
-            全部
-          </button>
-          {handlerOptions.map((handler) => (
-            <button
-              key={handler}
-              type="button"
-              className={handlerFilter === handler ? 'primary-button mini' : 'secondary-button mini'}
-              onClick={() => setHandlerFilter(handler)}
-            >
-              {handler}
-            </button>
-          ))}
-          {(keyword || status || handlerFilter) ? (
-            <span style={{ marginLeft: 'auto', color: '#738098', fontSize: 12, fontWeight: 700 }}>
-              共 {rows.length} 筆
-            </span>
-          ) : null}
+        {dateFilter === 'custom' ? <div className="case-query-date-range"><label>起日<input type="date" aria-label="申請起日" value={dateFrom} onChange={(e) => setDateFrom(e.target.value)} /></label><span>至</span><label>迄日<input type="date" aria-label="申請迄日" value={dateTo} onChange={(e) => setDateTo(e.target.value)} /></label>{invalidDateRange ? <span className="case-query-range-error" role="alert">起日不能晚於迄日。</span> : null}</div> : null}
+        <div className="case-query-filters" role="group" aria-label="案件狀態篩選">
+          <button type="button" aria-pressed={!status} className={!status ? 'active' : ''} onClick={() => setStatus('')}>全部 <span>{matchingRows.length}</span></button>
+          {MAIN_STATUSES.map((value) => <button key={value} type="button" aria-pressed={status === value} className={status === value ? 'active' : ''} onClick={() => setStatus(value)}>{caseStatusLabels[value]} <span>{statusCounts.get(value) ?? 0}</span></button>)}
+          <select aria-label="其他案件狀態" className={status && OTHER_STATUSES.includes(status) ? 'active' : ''} value={status && OTHER_STATUSES.includes(status) ? status : ''} onChange={(e) => setStatus(e.target.value as CaseStatus | '')}><option value="">其他狀態</option>{OTHER_STATUSES.map((value) => <option key={value} value={value}>{caseStatusLabels[value]}（{statusCounts.get(value) ?? 0}）</option>)}</select>
         </div>
-        <div className="search-result-area" style={{ width: '100%', overflowX: 'hidden' }}>
-          <div className="table-wrap" style={{ width: '100%', overflow: 'hidden' }}>
-            <table className="data-table" style={{ width: '100%', tableLayout: 'fixed', fontSize: 13 }}>
-              <colgroup>
-                <col style={{ width: '8%' }} />
-                <col style={{ width: '6%' }} />
-                <col style={{ width: '17%' }} />
-                <col style={{ width: '12%' }} />
-                <col style={{ width: '13%' }} />
-                <col style={{ width: '13%' }} />
-                <col style={{ width: '12%' }} />
-                <col style={{ width: '12%' }} />
-                <col style={{ width: '7%' }} />
-              </colgroup>
-              <thead>
-                <tr>{columns.map((column) => <th key={column.key} style={{ padding: '10px 8px', whiteSpace: 'nowrap' }}>{column.title}</th>)}</tr>
-              </thead>
-              <tbody>
-                {rows.length ? rows.map((row, index) => {
-                  const employer = String(row.employer_name ?? '').trim() || '未填雇主';
-                  const previousEmployer = index > 0 ? (String(rows[index - 1].employer_name ?? '').trim() || '未填雇主') : '';
-                  const showEmployerHeader = sortByEmployer && employer !== previousEmployer;
-                  return (
-                    <Fragment key={row.id}>
-                      {showEmployerHeader ? (
-                        <tr>
-                          <td
-                            colSpan={columns.length}
-                            style={{
-                              padding: '9px 12px',
-                              background: '#f3f7ef',
-                              borderTop: index === 0 ? '0' : '2px solid #dce5d4',
-                              borderBottom: '1px solid #dce5d4',
-                              color: '#315985'
-                            }}
-                          >
-                            <strong style={{ fontSize: 14 }}>{employer}</strong>
-                            <span style={{ marginLeft: 8, color: '#7b8494', fontSize: 12, fontWeight: 700 }}>
-                              {employerCounts.get(employer) ?? 0} 件
-                            </span>
-                          </td>
-                        </tr>
-                      ) : null}
-                      <tr>
-                        {columns.map((column) => (
-                          <td key={column.key} style={{ padding: '12px 8px', verticalAlign: 'top', overflow: 'hidden' }}>
-                            {column.render(row)}
-                          </td>
-                        ))}
-                      </tr>
-                    </Fragment>
-                  );
-                }) : <tr><td colSpan={columns.length} style={{ padding: 28, textAlign: 'center', color: '#7b8494' }}>查無案件資料</td></tr>}
-              </tbody>
-            </table>
-          </div>
+        <div className="case-query-handler-row">
+          <div className="case-query-filters case-query-handler-filters" role="group" aria-label="送件承辦篩選"><span>送件承辦</span><button type="button" aria-pressed={!handlerFilter} className={!handlerFilter ? 'active' : ''} onClick={() => setHandlerFilter('')}>全部</button>{handlerOptions.map((handler) => <button key={handler} type="button" aria-pressed={handlerFilter === handler} className={handlerFilter === handler ? 'active' : ''} onClick={() => setHandlerFilter(handler)}>{handler}</button>)}</div>
+          <label className="case-query-group-switch"><input type="checkbox" role="switch" checked={sortByEmployer} onChange={(e) => setSortByEmployer(e.target.checked)} /><span>依雇主分組</span></label>
         </div>
+        <div className="case-query-result-heading"><strong aria-live="polite">查詢結果 {rows.length} 筆</strong><select aria-label="案件排序" value={sortDirection} onChange={(e) => setSortDirection(e.target.value as 'desc' | 'asc')}><option value="desc">申請日：新到舊</option><option value="asc">申請日：舊到新</option></select></div>
+        <div className="table-wrap case-query-table-wrap">
+          <table className="data-table case-query-table">
+            <thead><tr><th>雇主／工人</th><th>目前狀態</th><th>申請項目／金額</th><th>送件承辦</th><th>申請日</th><th>領件資訊</th><th>操作</th></tr></thead>
+            <tbody>
+              {rows.length ? rows.map((row, index) => {
+                const employer = row.employer_name?.trim() || '未填雇主';
+                const previousEmployer = index > 0 ? rows[index - 1].employer_name?.trim() || '未填雇主' : '';
+                const expanded = expandedIds.has(row.id);
+                const oldCard = Boolean(row.old_card_checked ?? data.applicationItems.find((item) => item.id === row.application_item_id)?.requires_old_card);
+                return <Fragment key={row.id}>
+                  {sortByEmployer && employer !== previousEmployer ? <tr className="case-query-employer-group"><th colSpan={7} scope="rowgroup">{employer}<span>{employerCounts.get(employer) ?? 0} 件</span></th></tr> : null}
+                  <tr className={`case-query-row${expanded ? ' is-expanded' : ''}`} data-case-id={row.id}>
+                    <td className="case-query-identity"><span className="case-query-employer">{employer}</span><strong className="case-query-worker">{row.worker_name || '未填姓名'}</strong><small>{brokerName(row)}<span>｜</span>{row.case_no}</small></td>
+                    <td data-label="目前狀態">{statusCell(row)}</td>
+                    <td data-label="申請項目／金額"><div className="case-query-item"><strong>{applicationItemName(row) || '未填項目'}</strong><span>NT${formatMoney(row.amount)} · {row.copy_count ?? 1} 張</span></div></td>
+                    <td data-label="送件承辦">{staffFullName(row.handler_name) || '未填'}</td>
+                    <td data-label="申請日" className="case-query-date">{displayDate(row.application_date) || '未填'}</td>
+                    <td data-label="領件資訊">{pickupCell(row)}</td>
+                    <td className="case-query-actions"><button type="button" className="secondary-button mini" aria-label={`${row.worker_name} ${expanded ? '收合明細' : '展開明細'}`} aria-expanded={expanded} aria-controls={`case-details-${row.id}`} onClick={() => toggleExpanded(row.id)}>{expanded ? '收合 ▴' : '展開 ▾'}</button>{profile ? <button type="button" className="case-query-more" aria-label={`${row.worker_name} 更多操作`} onClick={() => setActionCase(row)}>⋯</button> : null}</td>
+                  </tr>
+                  {expanded ? <tr className="case-query-details-row"><td colSpan={7}><div className="case-query-details" id={`case-details-${row.id}`} role="region" aria-label={`${row.worker_name} 案件明細`}>
+                    <dl>
+                      {detail('收件編號', row.receipt_no ?? '')}{detail('外字五碼', row.foreign_no_last5 ?? '')}{detail('經手人後四碼', row.handler_last4 ?? '')}{detail('收據序號', row.receipt_order ? String(row.receipt_order).padStart(3, '0') : '')}
+                      {detail('團號', row.group_no ?? '')}{detail('收費日期', displayDate(row.payment_date))}{detail('傳真日', displayDate(row.fax_date))}{detail('繳費承辦', paymentHandlerName(row))}
+                      {detail('入境日', displayDate(row.entry_date))}{detail(row.status === 'completed' ? '實際領件' : '預計領件', displayDate(row.status === 'completed' ? actualPickupDate(row) : expectedPickupDate(row)))}{detail('舊卡', oldCard ? '已勾選' : '未勾選')}
+                    </dl>
+                    <div className="case-query-detail-footer"><p>備註：{row.note?.trim() || '無'}{row.cancelled_reason ? <span className="case-query-cancel-reason">取消原因：{row.cancelled_reason}</span> : null}</p>{profile ? <button type="button" className="secondary-button mini" aria-label={`${row.worker_name} 修改資料`} onClick={() => openEdit(row)}>修改資料</button> : null}</div>
+                  </div></td></tr> : null}
+                </Fragment>;
+              }) : <tr><td colSpan={7} className="case-query-empty">查無案件資料，請調整搜尋條件。</td></tr>}
+            </tbody>
+          </table>
+        </div>
+        <p className="case-query-help">點選「展開」查看收件資料、完整日期與備註。也可搜尋團號、外字五碼、申請項目與承辦姓名。</p>
       </section>
+      {actionCase ? <Modal title={`案件操作｜${actionCase.case_no}`} onClose={() => setActionCase(null)}><p>{actionCase.employer_name}／<strong>{actionCase.worker_name}</strong></p><div className="form-actions"><button type="button" className="secondary-button" onClick={() => openEdit(actionCase)}>修改資料</button>{canDeleteData(profile?.role) ? <button type="button" className="danger-button" onClick={() => { const row = actionCase; setActionCase(null); void remove(row); }}>刪除案件</button> : null}</div></Modal> : null}
       {editingCase && editForm ? (
         <Modal title={`修改案件｜${editingCase.case_no}`} onClose={() => { setEditingCase(null); setEditForm(null); }}>
           <div className="settings-form-grid case-edit-grid">
-            <label><span>仲介</span><select value={editForm.broker_id} onChange={(e) => updateForm('broker_id', e.target.value)}>{data.brokers.filter((item) => item.is_enabled).map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
-            <label><span>承辦</span><select value={editForm.handler_name} onChange={(e) => updateForm('handler_name', e.target.value)}><option value="">請選擇</option>{data.people.filter((item) => item.is_enabled && item.show_as_handler).map((item) => <option key={item.id} value={item.display_name}>{item.display_name}</option>)}</select></label>
-            <label><span>雇主</span><input value={editForm.employer_name} onChange={(e) => updateForm('employer_name', e.target.value)} /></label>
-            <label><span>工人</span><input value={editForm.worker_name} onChange={(e) => updateForm('worker_name', e.target.value)} /></label>
-            <label><span>團號</span><input value={editForm.group_no} onChange={(e) => updateForm('group_no', e.target.value)} /></label>
-            <label><span>申請項目</span><select value={editForm.application_item_id} onChange={(e) => updateForm('application_item_id', e.target.value)}>{data.applicationItems.filter((item) => item.is_enabled).map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
-            <label><span>金額</span><input value={editForm.amount} onChange={(e) => updateForm('amount', e.target.value)} /></label>
-            <label><span>張數</span><input inputMode="numeric" value={editForm.copy_count} onChange={(e) => updateForm('copy_count', e.target.value.replace(/\D/g, ''))} /></label>
-            <label><span>入境日</span><input value={editForm.entry_date} onChange={(e) => updateForm('entry_date', e.target.value)} onBlur={() => normalizeDateField('entry_date', '入境日')} /></label>
-            <label><span>申請日</span><input value={editForm.application_date} onChange={(e) => updateForm('application_date', e.target.value)} onBlur={() => normalizeDateField('application_date', '申請日')} /></label>
-            <label><span>收費日期</span><input value={editForm.payment_date} onChange={(e) => updateForm('payment_date', e.target.value)} onBlur={() => normalizeDateField('payment_date', '收費日期')} /></label>
-            <label><span>領件日</span><input value={editForm.expected_pickup_date} onChange={(e) => updateForm('expected_pickup_date', e.target.value)} onBlur={() => normalizeDateField('expected_pickup_date', '領件日')} /></label>
-            <label><span>收件編號</span><input value={editForm.receipt_no} onChange={(e) => updateForm('receipt_no', e.target.value)} /></label>
-            <label><span>外字五碼</span><input value={editForm.foreign_no_last5} onChange={(e) => updateForm('foreign_no_last5', e.target.value)} /></label>
-            <label><span>經手人後四碼</span><input inputMode="numeric" value={editForm.handler_last4} onChange={(e) => updateForm('handler_last4', e.target.value.replace(/\D/g, '').slice(0, 4))} /></label>
-            <label><span>收據順序</span><input inputMode="numeric" value={editForm.receipt_order} onChange={(e) => updateForm('receipt_order', e.target.value.replace(/\D/g, ''))} /></label>
+            <label><span>仲介</span><select aria-label="仲介" value={editForm.broker_id} onChange={(e) => updateForm('broker_id', e.target.value)}>{data.brokers.filter((item) => item.is_enabled).map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
+            <label><span>承辦</span><select aria-label="承辦" value={editForm.handler_name} onChange={(e) => updateForm('handler_name', e.target.value)}><option value="">請選擇</option>{data.people.filter((item) => item.is_enabled && item.show_as_handler).map((item) => <option key={item.id} value={item.display_name}>{item.display_name}</option>)}</select></label>
+            <label><span>雇主</span><input aria-label="雇主" value={editForm.employer_name} onChange={(e) => updateForm('employer_name', e.target.value)} /></label>
+            <label><span>工人</span><input aria-label="工人" value={editForm.worker_name} onChange={(e) => updateForm('worker_name', e.target.value)} /></label>
+            <label><span>團號</span><input aria-label="團號" value={editForm.group_no} onChange={(e) => updateForm('group_no', e.target.value)} /></label>
+            <label><span>申請項目</span><select aria-label="申請項目" value={editForm.application_item_id} onChange={(e) => updateForm('application_item_id', e.target.value)}>{data.applicationItems.filter((item) => item.is_enabled).map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
+            <label><span>金額</span><input aria-label="金額" value={editForm.amount} onChange={(e) => updateForm('amount', e.target.value)} /></label>
+            <label><span>張數</span><input aria-label="張數" inputMode="numeric" value={editForm.copy_count} onChange={(e) => updateForm('copy_count', e.target.value.replace(/\D/g, ''))} /></label>
+            <label><span>入境日</span><input aria-label="入境日" value={editForm.entry_date} onChange={(e) => updateForm('entry_date', e.target.value)} onBlur={() => normalizeDateField('entry_date', '入境日')} /></label>
+            <label><span>申請日</span><input aria-label="申請日" value={editForm.application_date} onChange={(e) => updateForm('application_date', e.target.value)} onBlur={() => normalizeDateField('application_date', '申請日')} /></label>
+            <label><span>收費日期</span><input aria-label="收費日期" value={editForm.payment_date} onChange={(e) => updateForm('payment_date', e.target.value)} onBlur={() => normalizeDateField('payment_date', '收費日期')} /></label>
+            <label><span>領件日</span><input aria-label="領件日" value={editForm.expected_pickup_date} onChange={(e) => updateForm('expected_pickup_date', e.target.value)} onBlur={() => normalizeDateField('expected_pickup_date', '領件日')} /></label>
+            <label><span>收件編號</span><input aria-label="收件編號" value={editForm.receipt_no} onChange={(e) => updateForm('receipt_no', e.target.value)} /></label>
+            <label><span>外字五碼</span><input aria-label="外字五碼" value={editForm.foreign_no_last5} onChange={(e) => updateForm('foreign_no_last5', e.target.value)} /></label>
+            <label><span>經手人後四碼</span><input aria-label="經手人後四碼" inputMode="numeric" value={editForm.handler_last4} onChange={(e) => updateForm('handler_last4', e.target.value.replace(/\D/g, '').slice(0, 4))} /></label>
+            <label><span>收據順序</span><input aria-label="收據順序" inputMode="numeric" value={editForm.receipt_order} onChange={(e) => updateForm('receipt_order', e.target.value.replace(/\D/g, ''))} /></label>
             <label className="checkbox-line"><input type="checkbox" checked={editForm.old_card_checked} onChange={(e) => updateForm('old_card_checked', e.target.checked)} /><span>舊卡</span></label>
-            <label className="wide-field"><span>備註</span><textarea value={editForm.note} onChange={(e) => updateForm('note', e.target.value)} /></label>
+            <label className="wide-field"><span>備註</span><textarea aria-label="備註" value={editForm.note} onChange={(e) => updateForm('note', e.target.value)} /></label>
           </div>
           <div className="form-actions"><button className="primary-button" disabled={saving} onClick={saveEdit}>{saving ? '儲存中...' : '儲存修改'}</button></div>
         </Modal>
@@ -523,4 +417,5 @@ export function CaseSearchPage({ data, profile, reload }: { data: ArcData; profi
     </div>
   );
 }
+
 
