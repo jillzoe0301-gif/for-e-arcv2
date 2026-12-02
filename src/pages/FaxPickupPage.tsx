@@ -1,6 +1,7 @@
 import { Fragment, useMemo, useRef, useState } from 'react';
 import { addFaxPickupPlan, createPickupRecord, deletePickupRecord, markCasePickedUp, markPickupNotReceived, removeFaxPickupPlan } from '../api/repository';
 import { DataTable } from '../components/DataTable';
+import {GroupPickup} from '../components/GroupPickup';
 import { Modal } from '../components/Modal';
 import { PageHeader } from '../components/PageHeader';
 import { SearchInput } from '../components/SearchInput';
@@ -459,6 +460,11 @@ export function FaxPickupPage({ data, profile, reload }: { data: ArcData; profil
   return (
     <div className="page-content fax-page">
       <PageHeader title="傳真／領件" description="收件資料集中填寫，序號自動帶入。" />
+      {canCompletePickup(profile?.role)&&<GroupPickup cases={data.cases} busy={busy} run={runAction} completed={async ids=>{
+        ids.forEach(forget);
+        pushToast({type:'success',title:'整團領件已登記',message:ids.length+' 人已領件'});
+        await reload();
+      }}/>}
       <div className="tabs fax-work-tabs" role="tablist" aria-label="傳真領件流程">
         {([['ready', '待填資料'], ['planned', '預計領件'], ['records', '領件紀錄']] as const).map(([key, label]) => <button key={key} role="tab" aria-selected={activeTab === key} className={activeTab === key ? 'active' : ''} disabled={busy} onClick={() => setActiveTab(key)}>{label}</button>)}
       </div>

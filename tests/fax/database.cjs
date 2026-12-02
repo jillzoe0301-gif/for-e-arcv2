@@ -92,5 +92,27 @@ const { PGlite } = require(process.env.PGLITE_MODULE || '@electric-sql/pglite');
  console.log('PASS clearing either/both fields persists null, incomplete five digits, refill allocation, complete manual edits and scoped cleanup');
  console.log('PASS immutable record snapshot, distinct daily counts across cases/plans/records, changed dates and high manual numbers');
  console.log('PASS actual migration: partial drafts, per-date numbering, daily count, date reassignment, manual conflict validation and legacy trigger preservation, idempotent audit, invalid inputs, stage guards and role/execute permissions');
+ await db.exec(`
+   alter table public.arc_cases add broker_id uuid,add group_no text,add application_date date;
+   alter table public.fax_pickup_items add updated_by uuid;
+   alter table public.pickup_records add record_no text,add created_by uuid,add created_by_name text,add case_count integer;
+   create function public.next_pickup_record_no(date) returns text language sql as $$ select gen_random_uuid()::text $$;
+   update public.arc_cases set broker_id='00000000-0000-0000-0000-000000000001',group_no='GX',application_date='2026-12-01',status='pending_pickup' where id in ('${id(1)}','${id(2)}','${id(3)}');
+ `);
+ await db.exec(fs.readFileSync(path.join(__dirname,'../../supabase/migrations/20261203010000_group_actual_pickup.sql'),'utf8'));
+ const collect=async(ids,date='2026-12-07')=>(await db.query("select arc_confirm_group_pickup($1,'00000000-0000-0000-0000-000000000001','GX','2026-12-01',$2) id",[ids,date])).rows[0].id;
+ const record=await collect([id(1),id(2)]);
+ assert.equal((await db.query('select count(*)::int n from pickup_record_items where record_id=$1 and status=$2',[record,'picked_up'])).rows[0].n,2);
+ assert.equal((await db.query('select status from arc_cases where id=$1',[id(3)])).rows[0].status,'pending_pickup');
+ await assert.rejects(collect([id(3),id(1)]));
+ await assert.rejects(collect([id(3),id(3)]));
+ await assert.rejects(collect([id(3)],'2026-11-30'));
+ await db.exec("select set_config('test.uid','00000000-0000-0000-0000-000000000002',false)");
+ await assert.rejects(collect([id(3)]));
+ await db.exec("select set_config('test.uid','00000000-0000-0000-0000-000000000001',false)");
+ const last=await collect([id(3)],'2026-12-08');
+ assert.notEqual(last,record);
+ assert.equal((await db.query("select count(*)::int n from audit_logs where action_type='整團領件'")).rows[0].n,2);
+ console.log('PASS group pickup, partial pickup, second date, duplicate, atomic rollback and permissions');
  } finally {await db.close();}
 })().catch(error=>{console.error(error);process.exitCode=1;});
