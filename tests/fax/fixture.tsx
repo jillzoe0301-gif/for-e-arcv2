@@ -18,6 +18,7 @@ w.mock=async(name:string,args:any[])=>{
   const [id,draft]=args;const row=w.fixture.cases.find((r:any)=>r.id===id);
   if(row.pickup_status==='pending')throw new Error('案件已加入預計');
   let order=draft.expected_pickup_date!==row.expected_pickup_date?null:(draft.receipt_order?Number(draft.receipt_order):row.receipt_order);
+  if(!draft.receipt_no.trim()||draft.foreign_no_last5.trim().length!==5) order=null;
   if(!order&&draft.receipt_no.trim()&&draft.foreign_no_last5.trim().length===5){
    const entries=[...w.fixture.cases.filter((r:any)=>r.receipt_order&&r.receipt_no&&r.foreign_no_last5?.length===5).map((r:any)=>({...r,case_id:r.id})),...w.fixture.faxPickupItems].filter((r:any)=>r.case_id!==id&&r.expected_pickup_date===draft.expected_pickup_date&&!r.deleted_at);
    order=new Set(entries.map((r:any)=>r.case_id)).size+1;

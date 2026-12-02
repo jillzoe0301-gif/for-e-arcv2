@@ -13,12 +13,17 @@ export type FaxDraft = {
   handler_last4: string;
 };
 
+export function hasFaxReceiptFields(draft: { receipt_no?: string | null; foreign_no_last5?: string | null }): boolean {
+  const foreign = draft.foreign_no_last5?.trim() ?? '';
+  return Boolean(draft.receipt_no?.trim()) && foreign.length === 5 && !/\s/.test(foreign);
+}
+
 export function faxDraftForCase(row: ArcCase, items: ApplicationItem[], defaultDate: string): FaxDraft {
   return {
     payment_date: row.payment_date ?? row.application_date ?? todayTaipei(),
     receipt_no: row.receipt_no ?? '',
     foreign_no_last5: row.foreign_no_last5 ?? '',
-    receipt_order: row.receipt_order ? String(row.receipt_order).padStart(3, '0') : '',
+    receipt_order: hasFaxReceiptFields(row) && row.receipt_order ? String(row.receipt_order).padStart(3, '0') : '',
     copy_count: String(row.copy_count ?? 1),
     expected_pickup_date: row.receipt_no?.trim() || row.foreign_no_last5?.trim() || row.receipt_order || row.fax_date || row.pickup_status
       ? row.expected_pickup_date ?? defaultDate : defaultDate,

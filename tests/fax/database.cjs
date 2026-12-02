@@ -27,6 +27,7 @@ const { PGlite } = require(process.env.PGLITE_MODULE || '@electric-sql/pglite');
  const migration=path.join(__dirname,'../../supabase/migrations/20261202002822_fax_draft_auto_receipt_order.sql');
  await db.exec(fs.readFileSync(migration,'utf8'));
  await db.exec(fs.readFileSync(path.join(__dirname,'../../supabase/migrations/20261202005434_fax_daily_numbering_and_record_details.sql'),'utf8'));
+ await db.exec(fs.readFileSync(path.join(__dirname,'../../supabase/migrations/20261202011131_clear_incomplete_fax_draft_order.sql'),'utf8'));
  assert.equal((await db.query('SELECT snapshot FROM pickup_record_items')).rows[0].snapshot.receipt_order,7);
  await db.exec('CREATE TRIGGER test_assign BEFORE INSERT OR UPDATE OF expected_pickup_date,receipt_order,status,deleted_at ON fax_pickup_items FOR EACH ROW EXECUTE FUNCTION public.assign_fax_pickup_receipt_order()');
  const id=n=>`10000000-0000-0000-0000-${String(n).padStart(12,'0')}`;
@@ -69,6 +70,26 @@ const { PGlite } = require(process.env.PGLITE_MODULE || '@electric-sql/pglite');
  snapshot=(await db.query('SELECT snapshot FROM pickup_record_items WHERE record_id=$1',[rec])).rows[0].snapshot;
  assert.equal(snapshot.receipt_order,30);assert.equal(snapshot.copy_count,1);
  assert.equal((await db.query('SELECT count(DISTINCT case_id)::int n FROM arc_fax_day_entries($1,NULL)',['2026-12-03'])).rows[0].n,6);
+ // Clearing either identifier must persist null, including old clients sending the former order.
+ await db.exec("SELECT set_config('test.uid','00000000-0000-0000-0000-000000000001',false)");
+ assert.equal((await save(3,{receipt_no:'',receipt_order:'4'})).receipt_order,null);
+ assert.equal((await db.query('SELECT receipt_order FROM arc_cases WHERE id=$1',[id(3)])).rows[0].receipt_order,null);
+ assert.equal((await db.query('SELECT count(*)::int n FROM arc_fax_day_entries($1,NULL) WHERE case_id=$2',['2026-12-03',id(3)])).rows[0].n,0);
+ assert.equal((await save(3,{receipt_no:'',foreign_no_last5:'',receipt_order:'4'})).receipt_order,null);
+ assert.equal((await save(3)).receipt_order,6); // Other cases are still counted; the cleared case is not.
+ assert.equal((await save(3,{foreign_no_last5:'1234',receipt_order:'6'})).receipt_order,null);
+ assert.equal((await save(3,{foreign_no_last5:'',receipt_order:'6'})).receipt_order,null);
+ assert.equal((await save(3)).receipt_order,6);
+ assert.equal((await save(3,{receipt_order:'26'})).receipt_order,26);
+ assert.equal((await save(3,{receipt_no:'新收件編號',receipt_order:'26'})).receipt_order,26);
+ assert.equal((await save(3,{receipt_no:'  ',receipt_order:'26'})).receipt_order,null);
+ // Re-running the cleanup removes only incomplete unscheduled draft orders, never plans or snapshots.
+ await db.exec(`UPDATE arc_cases SET receipt_order=47 WHERE id='${id(3)}'; UPDATE arc_cases SET receipt_no='',foreign_no_last5='',receipt_order=2 WHERE id='${id(1)}'`);
+ await db.exec(fs.readFileSync(path.join(__dirname,'../../supabase/migrations/20261202011131_clear_incomplete_fax_draft_order.sql'),'utf8'));
+ assert.equal((await db.query('SELECT receipt_order FROM arc_cases WHERE id=$1',[id(3)])).rows[0].receipt_order,null);
+ assert.equal((await db.query('SELECT receipt_order FROM arc_cases WHERE id=$1',[id(1)])).rows[0].receipt_order,2);
+ assert.equal((await db.query('SELECT snapshot FROM pickup_record_items WHERE record_id=$1',[rec])).rows[0].snapshot.receipt_order,30);
+ console.log('PASS clearing either/both fields persists null, incomplete five digits, refill allocation, complete manual edits and scoped cleanup');
  console.log('PASS immutable record snapshot, distinct daily counts across cases/plans/records, changed dates and high manual numbers');
  console.log('PASS actual migration: partial drafts, per-date numbering, daily count, date reassignment, manual conflict validation and legacy trigger preservation, idempotent audit, invalid inputs, stage guards and role/execute permissions');
  } finally {await db.close();}

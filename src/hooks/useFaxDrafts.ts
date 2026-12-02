@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { saveFaxPickupDraft } from '../api/repository';
 import type { ArcCase, ArcData } from '../types';
-import { faxDraftError, faxDraftForCase, type FaxDraft } from '../utils/faxDraft';
+import { faxDraftError, faxDraftForCase, hasFaxReceiptFields, type FaxDraft } from '../utils/faxDraft';
 
 type SaveState = { status: 'pending' | 'saving' | 'saved' | 'error'; message?: string };
 
@@ -50,9 +50,10 @@ export function useFaxDrafts(data: ArcData, defaultDate: string, reload: () => P
         try {
           const saved = await saveFaxPickupDraft(caseId, snapshot);
           const current = draftRef.current[caseId];
-          // A late response must never overwrite a newer manual number or pickup date.
-          if (current.receipt_order === snapshot.receipt_order && current.expected_pickup_date === snapshot.expected_pickup_date) {
-            draftRef.current[caseId] = { ...current, receipt_order: saved.receipt_order ? String(saved.receipt_order).padStart(3, '0') : '' };
+          // A late allocation must not revive an order after its identifying fields were cleared.
+          if (current.receipt_order === snapshot.receipt_order && current.expected_pickup_date === snapshot.expected_pickup_date
+            && current.receipt_no === snapshot.receipt_no && current.foreign_no_last5 === snapshot.foreign_no_last5) {
+            draftRef.current[caseId] = { ...current, receipt_order: hasFaxReceiptFields(current) && saved.receipt_order ? String(saved.receipt_order).padStart(3, '0') : '' };
             publish();
           }
           refresh();
@@ -76,7 +77,9 @@ export function useFaxDrafts(data: ArcData, defaultDate: string, reload: () => P
     if (!row) return;
     const current = draftFor(row);
     if (current[key] === value) return;
-    draftRef.current[caseId] = { ...current, [key]: value, ...(key === 'expected_pickup_date' ? { receipt_order: '' } : {}) };
+    const next = { ...current, [key]: value };
+    if (key === 'expected_pickup_date' || !hasFaxReceiptFields(next)) next.receipt_order = '';
+    draftRef.current[caseId] = next;
     dirty.current.add(caseId);
     publish();
     state(caseId, { status: 'pending' });

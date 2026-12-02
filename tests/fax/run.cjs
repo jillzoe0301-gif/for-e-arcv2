@@ -45,6 +45,29 @@ const {chromium}=require('playwright');const assert=require('node:assert/strict'
   await fresh();await tab('預計領件').click();await label('領件日').fill('2026-12-03');await click('移除');await page.waitForFunction(()=>document.querySelector('[role=tab][aria-selected=true]')?.textContent==='待填資料');await value('預計工人','收件編號','');assert.equal(await countCalls('removeFaxPickupPlan'),1);
   await fresh();await label('預設領件日').fill('2026-12-03');await complete('阮文安','R1','12345');await value('阮文安','收據序號','003');await complete('陳氏美','R2','54321');await value('陳氏美','收據序號','004');await saved();await page.evaluate(()=>window.failAddId='c1');await click('將已填妥 3 筆加入預計');await button('將已填妥 1 筆加入預計').waitFor();assert.ok(await page.getByText('陳氏美：測試加入失敗',{exact:true}).count());await page.evaluate(()=>window.failAddId=null);await click('將已填妥 1 筆加入預計');await page.waitForFunction(()=>document.querySelector('[role=tab][aria-selected=true]')?.textContent==='預計領件');assert.equal(await page.evaluate(()=>window.calls.filter(c=>c.name==='addFaxPickupPlan'&&c.args[0].caseRow.id==='c0').length),1);
   console.log('PASS removal to pending entry and partial batch failure retry without resubmitting successes');
+  await fresh();await label('預設領件日').fill('2026-12-03');
+  await complete('阮文安','CLEAR-ME','12345');await value('阮文安','收據序號','003');await saved();
+  await field('阮文安','收件編號').fill('');await value('阮文安','收據序號','');assert.equal(await field('阮文安','收據序號').isDisabled(),true);
+  await field('阮文安','收件編號').press('Tab');await saved();assert.equal(await page.evaluate(()=>window.fixture.cases[0].receipt_order),null);
+  await field('阮文安','外字五碼').fill('');await field('阮文安','外字五碼').press('Tab');await saved();
+  await page.reload();await value('阮文安','收據序號','');assert.equal(await field('阮文安','收據序號').getAttribute('placeholder'),'待填齊');
+  await complete('阮文安','REFILL','12345');await value('阮文安','收據序號','003');await saved();
+  await field('阮文安','收據序號').fill('38');await field('阮文安','收據序號').press('Tab');await value('阮文安','收據序號','038');await saved();
+  await field('阮文安','外字五碼').fill('1234');await value('阮文安','收據序號','');await field('阮文安','外字五碼').press('Tab');await saved();
+  assert.equal(await page.evaluate(()=>window.fixture.cases[0].receipt_order),null);
+  await field('阮文安','外字五碼').fill('12345');await field('阮文安','外字五碼').press('Tab');await value('阮文安','收據序號','003');await saved();
+  console.log('PASS immediate clearing, persisted null/reload, partial foreign number, manual order clear and same-day refill');
+  // Delay an allocation response, then clear both fields while it is in flight.
+  await fresh();await label('預設領件日').fill('2026-12-03');
+  await field('阮文安','收件編號').fill('DELAYED');await field('阮文安','收件編號').press('Tab');await saved();
+  await page.evaluate(()=>{window.holdSave=true;window.releaseSave=null;});
+  await field('阮文安','外字五碼').fill('12345');await field('阮文安','外字五碼').press('Tab');await page.waitForFunction(()=>typeof window.releaseSave==='function');
+  await field('阮文安','收件編號').fill('');await field('阮文安','外字五碼').fill('');await value('阮文安','收據序號','');
+  await page.evaluate(()=>{const release=window.releaseSave;window.releaseSave=null;release();});
+  await page.waitForFunction(()=>typeof window.releaseSave==='function');await value('阮文安','收據序號','');
+  await page.evaluate(()=>{window.holdSave=false;window.releaseSave();});await saved();
+  assert.equal(await page.evaluate(()=>window.fixture.cases[0].receipt_order),null);await page.reload();await value('阮文安','收據序號','');
+  console.log('PASS late allocation response cannot revive a cleared sequence');
   // All dates are expandable, including entries older than the previous five-record cutoff.
   await fresh();await page.evaluate(async()=>{
    window.fixture.pickupRecords=Array.from({length:7},(_,i)=>({id:'old'+i,record_no:'OLD-'+i,pickup_date:`2026-11-${String(i+1).padStart(2,'0')}`,created_at:'2026-12-01',case_count:1}));
