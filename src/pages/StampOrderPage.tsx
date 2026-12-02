@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import {
   createStampBatch,
   createStampOrder,
@@ -13,6 +13,7 @@ import type { ArcData, Profile, StampBatch, StampOrder } from '../types';
 import { formatDate, parseDateLoose, todayTaipei } from '../utils/date';
 import { formatMoney } from '../utils/number';
 import { staffFullName } from '../utils/personNames';
+import { rowMatchesKeyword } from '../utils/search';
 
 const STAMP_TYPES = [
   '木頭章',
@@ -44,7 +45,7 @@ const ADMIN_DEPARTMENT_MAP: Record<string, string> = {
 
 function profileAdminName(displayName?: string | null) {
   const text = staffFullName(displayName);
-  return [...Object.keys(ADMIN_DEPARTMENT_MAP), '蘇若儀'].find((name) => text.includes(name)) ?? '';
+  return [...Object.keys(ADMIN_DEPARTMENT_MAP), '蘇若儀'].find((name) => text.includes(name)) ?? text;
 }
 
 function defaultDepartmentForAdmin(adminName: string) {
@@ -119,11 +120,6 @@ function stampPreset(type: string) {
 
 function orderAmount(order: Pick<StampOrder, 'quantity' | 'unit_price'>) {
   return Number(order.quantity ?? 0) * Number(order.unit_price ?? 0);
-}
-
-function selectedOrAll(selectedIds: Set<string>, pendingOrders: StampOrder[]) {
-  const selected = pendingOrders.filter((order) => selectedIds.has(order.id));
-  return selected.length ? selected : pendingOrders;
 }
 
 function makeLineMessage(params: {
@@ -461,6 +457,22 @@ export function StampOrderPage({ data, profile, reload }: { data: ArcData; profi
   const [singleEmployer, setSingleEmployer] = useState('');
   const [singleWorker, setSingleWorker] = useState('');
   const [addingSingle, setAddingSingle] = useState(false);
+  const [entryMode, setEntryMode] = useState<'single' | 'paste'>('single');
+  const [singleType, setSingleType] = useState<string>('木頭章');
+  const [singleQuantity, setSingleQuantity] = useState('1');
+  const [keyword, setKeyword] = useState('');
+  const [expandedOrderIds, setExpandedOrderIds] = useState<Set<string>>(new Set());
+  const [actionBusy, setActionBusy] = useState(false);
+  const actionLock = useRef(false);
+
+  async function runAction(action: () => Promise<void>) {
+    if (actionLock.current) return;
+    actionLock.current = true;
+    setActionBusy(true);
+    try { await action(); } finally { actionLock.current = false; setActionBusy(false); }
+  }
+  function expandOrder(id: string) { setExpandedOrderIds((current) => new Set([...current, id])); }
+
 
   const pendingOrders = useMemo(() => data.stampOrders
     .filter((order) => !order.deleted_at && order.status === 'pending')
@@ -511,14 +523,21 @@ export function StampOrderPage({ data, profile, reload }: { data: ArcData; profi
     };
     const one = calc('一部');
     const two = calc('二部');
-    return { one, two, totalCount: one.count + two.count, totalAmount: one.amount + two.amount };
+    const unassignedRows = effectivePendingOrders.filter((order) => !DEPARTMENTS.includes(order.department as typeof DEPARTMENTS[number]));
+    const unassigned = { count: unassignedRows.reduce((sum, row) => sum + Number(row.quantity ?? 0), 0), amount: unassignedRows.reduce((sum, row) => sum + orderAmount(row), 0) };
+    return { one, two, unassigned, totalCount: one.count + two.count + unassigned.count, totalAmount: one.amount + two.amount + unassigned.amount };
   }, [effectivePendingOrders]);
 
-  const workingOrders = useMemo(() => selectedOrAll(selectedIds, effectivePendingOrders), [effectivePendingOrders, selectedIds]);
+  const visibleIds = useMemo(() => new Set(effectivePendingOrders.filter((order) => rowMatchesKeyword(keyword, [order.employer_department, order.name_content, order.admin_name, order.department])).map((order) => order.id)), [effectivePendingOrders, keyword]);
+  const visiblePendingOrders = pendingOrders.filter((order) => visibleIds.has(order.id));
+  const allVisibleSelected = visiblePendingOrders.length > 0 && visiblePendingOrders.every((order) => selectedIds.has(order.id));
+  const workingOrders = useMemo(() => effectivePendingOrders.filter((order) => selectedIds.has(order.id) && visibleIds.has(order.id)), [effectivePendingOrders, selectedIds, visibleIds]);
+  const selectedStats = { count: workingOrders.reduce((sum, row) => sum + row.quantity, 0), amount: workingOrders.reduce((sum, row) => sum + orderAmount(row), 0) };
+  const selectedDirtyCount = pendingOrders.filter((order) => selectedIds.has(order.id) && visibleIds.has(order.id) && draftChanged(order, drafts[order.id] ?? orderToDraft(order))).length;
   const lineMessage = useMemo(() => makeLineMessage({ senderName, senderExtension, requiredDate, orders: workingOrders }), [requiredDate, senderExtension, senderName, workingOrders]);
 
   function patchDraft(id: string, patch: Partial<Draft>) {
-    setDrafts((current) => ({ ...current, [id]: { ...current[id], ...patch } }));
+    setDrafts((current) => ({ ...current, [id]: { ...(current[id] ?? orderToDraft(data.stampOrders.find((order) => order.id === id)!)), ...patch } }));
   }
 
   function changeSender(value: string) {
@@ -683,6 +702,7 @@ export function StampOrderPage({ data, profile, reload }: { data: ArcData; profi
     try {
       await createStampOrders(parsed.map(({ lineNo: _lineNo, ...row }) => row), profile);
       setPasteText('');
+      setKeyword('');
       await reload();
       pushToast({ type: 'success', title: `已批次新增 ${parsed.length} 筆印章資料` });
     } catch (err) {
@@ -699,23 +719,28 @@ export function StampOrderPage({ data, profile, reload }: { data: ArcData; profi
       pushToast({ type: 'warning', title: '請輸入雇主與工人姓名 / 內容。' });
       return;
     }
+    const quantity = Number(singleQuantity);
+    if (!Number.isInteger(quantity) || quantity <= 0) { pushToast({ type: 'warning', title: '數量請輸入正整數。' }); return; }
+    const preset = stampPreset(singleType);
     setAddingSingle(true);
     try {
-      await createStampOrder({
+      const created = await createStampOrder({
         stamp_date: todayTaipei(),
         department: loginDepartment,
         admin_name: loginAdminName,
         employer_department: employer,
         name_content: worker,
-        stamp_type: '木頭章',
-        spec_note: '',
-        quantity: 1,
-        unit_price: 40
+        stamp_type: singleType,
+        spec_note: preset.spec,
+        quantity,
+        unit_price: preset.price
       }, profile);
       setSingleEmployer('');
       setSingleWorker('');
+      setKeyword('');
+      if (!loginDepartment || preset.price === 0) expandOrder(created.id);
       await reload();
-      pushToast({ type: 'success', title: '已新增 1 顆印章資料' });
+      pushToast({ type: 'success', title: `已新增 ${quantity} 顆印章資料` });
     } catch (err) {
       pushToast({ type: 'error', title: '新增失敗', message: err instanceof Error ? err.message : '請稍後再試' });
     } finally {
@@ -725,7 +750,7 @@ export function StampOrderPage({ data, profile, reload }: { data: ArcData; profi
 
   async function addRow() {
     try {
-      await createStampOrder({
+      const created = await createStampOrder({
         stamp_date: todayTaipei(),
         department: loginDepartment,
         admin_name: loginAdminName,
@@ -736,6 +761,8 @@ export function StampOrderPage({ data, profile, reload }: { data: ArcData; profi
         quantity: 1,
         unit_price: 40
       }, profile);
+      setKeyword('');
+      expandOrder(created.id);
       await reload();
       pushToast({ type: 'success', title: '已新增印章送刻資料' });
     } catch (err) {
@@ -838,7 +865,7 @@ export function StampOrderPage({ data, profile, reload }: { data: ArcData; profi
   }
 
   function toggleAll() {
-    setSelectedIds((current) => current.size === pendingOrders.length ? new Set() : new Set(pendingOrders.map((order) => order.id)));
+    setSelectedIds(allVisibleSelected ? new Set() : new Set(visiblePendingOrders.map((order) => order.id)));
   }
 
   async function copyLineText(message: string) {
@@ -914,11 +941,13 @@ export function StampOrderPage({ data, profile, reload }: { data: ArcData; profi
       pushToast({ type: 'warning', title: '目前沒有待送刻資料。' });
       return;
     }
-    const invalid = rows.find((order) => !order.department || !order.admin_name || !order.employer_department.trim() || !order.name_content.trim());
+    const invalid = rows.find((order) => !parseDateLoose(order.stamp_date) || !DEPARTMENTS.includes(order.department as typeof DEPARTMENTS[number]) || !order.admin_name.trim() || !order.employer_department.trim() || !order.name_content.trim() || !Number.isInteger(order.quantity) || order.quantity <= 0 || !Number.isFinite(order.unit_price) || order.unit_price < 0 || !String(drafts[order.id]?.unit_price ?? order.unit_price).trim());
     if (invalid) {
-      pushToast({ type: 'warning', title: '請先把選取資料的必填欄位補齊並儲存。' });
+      expandOrder(invalid.id);
+      pushToast({ type: 'warning', title: '請先補齊選取資料的必填欄位，並確認數量與單價。' });
       return;
     }
+    if (!parseDateLoose(requiredDate)) { pushToast({ type: 'warning', title: '請選擇有效的希望送達日。' }); return; }
     if (!senderName || !senderExtension) {
       pushToast({ type: 'warning', title: '請先選擇送刻者。' });
       return;
@@ -926,6 +955,19 @@ export function StampOrderPage({ data, profile, reload }: { data: ArcData; profi
     if (!window.confirm(`確定將 ${rows.length} 筆資料建立為已送刻批次嗎？`)) return;
     setCreatingBatch(true);
     try {
+      for (const row of rows) {
+        const stored = pendingOrders.find((order) => order.id === row.id)!;
+        const draft = drafts[row.id] ?? orderToDraft(stored);
+        if (draftChanged(stored, draft)) {
+          const updated = await updateStampOrder(row.id, {
+            stamp_date: row.stamp_date, department: row.department, admin_name: row.admin_name,
+            employer_department: row.employer_department.trim(), name_content: row.name_content.trim(),
+            stamp_type: row.stamp_type, spec_note: row.stamp_type === '木頭章' ? null : (row.spec_note?.trim() || null),
+            quantity: row.quantity, unit_price: row.unit_price
+          }, profile);
+          setDrafts((current) => ({ ...current, [row.id]: orderToDraft(updated) }));
+        }
+      }
       const batch = await createStampBatch({
         orderIds: rows.map((row) => row.id),
         sentDate: todayTaipei(),
@@ -953,114 +995,92 @@ export function StampOrderPage({ data, profile, reload }: { data: ArcData; profi
 
   const inputStyle = { minHeight: 36, padding: '6px 8px', fontSize: 13 } as const;
   const tableStyle = { width: '100%', borderCollapse: 'collapse' as const, tableLayout: 'fixed' as const };
-  const thStyle = { background: '#eef3e9', color: '#315985', padding: '8px 6px', borderBottom: '1px solid #dce5d4', fontSize: 13, textAlign: 'left' as const };
+  const thStyle = { background: '#f0f4f9', color: '#315985', padding: '8px 6px', borderBottom: '1px solid #dce5d4', fontSize: 13, textAlign: 'left' as const };
   const tdStyle = { padding: '7px 6px', borderBottom: '1px solid #e7ece3', verticalAlign: 'top' as const };
 
   return (
-    <div className="page-content">
-      <PageHeader title="印章送刻" description="印章送刻登記、列印簽收單、部門印章數與金額、LINE 訊息及已送刻批次紀錄。" />
-      <div className="tabs">
-        <button className={tab === 'pending' ? 'active' : ''} onClick={() => setTab('pending')}>待送刻</button>
-        <button className={tab === 'history' ? 'active' : ''} onClick={() => setTab('history')}>已送刻批次</button>
-      </div>
+    <div className="page-content stamp-page">
+      <PageHeader title="印章送刻" description="新增印章、確認清單，再建立送刻批次。" />
+      <fieldset className="stamp-workspace" disabled={actionBusy}>
+      <div className="stamp-tab-heading"><div className="tabs" role="tablist" aria-label="印章流程">
+        <button role="tab" aria-selected={tab === 'pending'} className={tab === 'pending' ? 'active' : ''} onClick={() => setTab('pending')}>待送刻</button>
+        <button role="tab" aria-selected={tab === 'history'} className={tab === 'history' ? 'active' : ''} onClick={() => setTab('history')}>已送刻批次</button>
+      </div>{tab === 'pending' ? <strong className="stamp-total">共 {pendingStats.totalCount} 顆 · NT${formatMoney(pendingStats.totalAmount)}</strong> : null}</div>
 
       {tab === 'pending' ? (
         <>
-          <section className="card full-width-card" style={{ padding: 16, marginBottom: 14 }}>
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, minmax(180px, 1fr))', gap: 12 }}>
-              <div style={{ border: '1px solid #d6e3d0', borderRadius: 14, padding: 14, background: '#f4faf2' }}><div style={{ color: '#638069', fontSize: 12, fontWeight: 800 }}>一部</div><strong style={{ display: 'block', fontSize: 22, marginTop: 4 }}>{pendingStats.one.count} 顆｜${formatMoney(pendingStats.one.amount)}</strong></div>
-              <div style={{ border: '1px solid #eadba9', borderRadius: 14, padding: 14, background: '#fffaf0' }}><div style={{ color: '#8b741f', fontSize: 12, fontWeight: 800 }}>二部</div><strong style={{ display: 'block', fontSize: 22, marginTop: 4 }}>{pendingStats.two.count} 顆｜${formatMoney(pendingStats.two.amount)}</strong></div>
-              <div style={{ border: '1px solid #d8e0ec', borderRadius: 14, padding: 14, background: '#f7f9fc' }}><div style={{ color: '#66748a', fontSize: 12, fontWeight: 800 }}>待送刻總數</div><strong style={{ display: 'block', fontSize: 22, marginTop: 4 }}>{pendingStats.totalCount} 顆</strong></div>
-              <div style={{ border: '1px solid #d8e0ec', borderRadius: 14, padding: 14, background: '#f7f9fc' }}><div style={{ color: '#66748a', fontSize: 12, fontWeight: 800 }}>待送刻總金額</div><strong style={{ display: 'block', fontSize: 22, marginTop: 4 }}>${formatMoney(pendingStats.totalAmount)}</strong></div>
+          <section className="card stamp-entry-card" aria-label="新增印章">
+            <div className="stamp-entry-tabs" role="tablist" aria-label="新增方式">
+              <button type="button" role="tab" aria-selected={entryMode === 'single'} className={entryMode === 'single' ? 'active' : ''} onClick={() => setEntryMode('single')}>單筆新增</button>
+              <button type="button" role="tab" aria-selected={entryMode === 'paste'} className={entryMode === 'paste' ? 'active' : ''} onClick={() => setEntryMode('paste')}>批次貼上</button>
+            </div>
+            {entryMode === 'single' ? <form onSubmit={(event) => { event.preventDefault(); void runAction(addSingleQuick); }}>
+              <div className="stamp-single-fields">
+                <label><span>雇主</span><input aria-label="新增雇主" list="stamp-employer-options" value={singleEmployer} onChange={(e) => setSingleEmployer(e.target.value)} placeholder="輸入雇主名稱" /></label>
+                <label><span>工人姓名／刻印內容</span><input aria-label="新增工人姓名／刻印內容" value={singleWorker} onChange={(e) => setSingleWorker(e.target.value)} placeholder="輸入姓名或內容" /></label>
+                <label><span>印章種類</span><select aria-label="新增印章種類" value={singleType} onChange={(e) => setSingleType(e.target.value)}>{STAMP_TYPES.map((type) => <option key={type}>{type}</option>)}</select></label>
+                <label><span>數量</span><input aria-label="新增數量" type="number" min="1" step="1" value={singleQuantity} onChange={(e) => setSingleQuantity(e.target.value)} /></label>
+                <button type="submit" className="primary-button">{addingSingle ? '新增中…' : '＋ 加入清單'}</button>
+              </div>
+              <p className="stamp-help">{singleType === '木頭章' ? '預設木頭章每顆 $40' : singleType === '藍色連續章' ? '藍色連續章每顆 $140，不加框、長 3 × 寬 1' : '新增後請依報價填寫單價'}；日期與行政自動帶入，新增後可修改。{!loginDepartment ? '請在「更多」選擇部門。' : ''}</p>
+            </form> : <div className="stamp-paste-panel">
+              <label><span>從 Excel 複製後，直接貼上</span><textarea aria-label="批次印章資料" value={pasteText} onChange={(e) => setPasteText(e.target.value)} rows={4} placeholder={'雇主\t工人姓名／內容\n宏電\t阿沙里\n美德耐\t黃美奈秀'} /></label>
+              <div className="stamp-paste-footer"><p className="stamp-help">一欄填姓名／內容；兩欄填雇主、姓名／內容。其他欄位可附標題一起貼上，新增後仍可修改。</p><button type="button" className="primary-button" disabled={!pasteText.trim()} onClick={() => void runAction(importPasteRows)}>{importingPaste ? '新增中…' : '批次加入清單'}</button></div>
+            </div>}
+          </section>
+
+          <section className="card stamp-list-card" aria-label="待送刻清單">
+            <div className="stamp-list-heading">
+              <h2>待送刻清單</h2>
+              <div className="stamp-department-totals"><span>一部 {pendingStats.one.count} 顆 · ${formatMoney(pendingStats.one.amount)}</span><span>二部 {pendingStats.two.count} 顆 · ${formatMoney(pendingStats.two.amount)}</span>{pendingStats.unassigned.count ? <span className="stamp-needs-department">未分部 {pendingStats.unassigned.count} 顆 · ${formatMoney(pendingStats.unassigned.amount)}</span> : null}</div>
+              <input className="stamp-search" type="search" aria-label="搜尋印章" value={keyword} onChange={(e) => { setKeyword(e.target.value); setSelectedIds(new Set()); }} placeholder="搜尋雇主／姓名" />
+              <button type="button" className="ghost-button mini" onClick={() => void runAction(addRow)}>＋ 空白列</button>
+            </div>
+            <datalist id="stamp-admin-options">{[...new Set([...adminOptions.map((admin) => admin.display_name), ...SENDER_OPTIONS.map((item) => item.name), loginAdminName].filter(Boolean))].map((name) => <option key={name} value={name} />)}</datalist>
+            <datalist id="stamp-employer-options">{[...new Set(data.stampOrders.map((order) => order.employer_department).filter(Boolean))].map((name) => <option key={name} value={name} />)}</datalist>
+            <div className="table-wrap stamp-table-wrap">
+              <table className="data-table stamp-pending-table">
+                <thead><tr><th><input type="checkbox" aria-label="全選目前清單" checked={allVisibleSelected} disabled={!visiblePendingOrders.length} onChange={toggleAll} /></th>{['雇主', '工人姓名／刻印內容', '印章種類', '數量', '單價', '金額', '操作'].map((title) => <th key={title}>{title}</th>)}</tr></thead>
+                <tbody>{visiblePendingOrders.length ? visiblePendingOrders.map((order) => {
+                  const draft = drafts[order.id] ?? orderToDraft(order);
+                  const expanded = expandedOrderIds.has(order.id);
+                  const dirty = draftChanged(order, draft);
+                  const amount = Number(draft.quantity || 0) * Number(draft.unit_price || 0);
+                  const label = (field: string) => `${order.name_content || '空白印章'} ${field}`;
+                  return <Fragment key={order.id}>
+                    <tr className={expanded ? 'stamp-expanded-row' : ''}>
+                      <td><input type="checkbox" aria-label={label('選取')} checked={selectedIds.has(order.id)} onChange={() => toggleSelected(order.id)} /></td>
+                      <td><input aria-label={label('雇主')} list="stamp-employer-options" value={draft.employer_department} onChange={(e) => patchDraft(order.id, { employer_department: e.target.value })} /></td>
+                      <td><input aria-label={label('姓名／內容')} value={draft.name_content} onChange={(e) => patchDraft(order.id, { name_content: e.target.value })} />{!draft.department || !draft.admin_name ? <button className="stamp-missing-info" onClick={() => expandOrder(order.id)}>請補齊部門／行政</button> : null}</td>
+                      <td><select aria-label={label('印章種類')} value={draft.stamp_type} onChange={(e) => changeStampType(order.id, e.target.value)}>{STAMP_TYPES.map((type) => <option key={type}>{type}</option>)}</select></td>
+                      <td><input aria-label={label('數量')} type="number" min="1" step="1" value={draft.quantity} onChange={(e) => patchDraft(order.id, { quantity: e.target.value })} /></td>
+                      <td><input aria-label={label('單價')} type="number" min="0" step="any" value={draft.unit_price} onChange={(e) => patchDraft(order.id, { unit_price: e.target.value })} /></td>
+                      <td><strong className="stamp-amount">${formatMoney(amount)}</strong></td>
+                      <td><div className="stamp-row-actions"><button type="button" className="secondary-button mini" aria-label={label('更多')} aria-expanded={expanded} aria-controls={`stamp-details-${order.id}`} onClick={() => setExpandedOrderIds((current) => { const next = new Set(current); if (next.has(order.id)) next.delete(order.id); else next.add(order.id); return next; })}>更多 {expanded ? '▴' : '▾'}</button>{dirty && !expanded ? <button className="stamp-save-link" aria-label={label('儲存修改')} onClick={() => void runAction(() => saveRow(order))}>儲存修改</button> : null}</div></td>
+                    </tr>
+                    {expanded ? <tr className="stamp-details-row"><td colSpan={8}><div className="stamp-details" id={`stamp-details-${order.id}`}>
+                      <label><span>送刻日期</span><input aria-label={label('送刻日期')} type="date" value={draft.stamp_date} onChange={(e) => patchDraft(order.id, { stamp_date: e.target.value })} /></label>
+                      <label><span>部門</span><select aria-label={label('部門')} value={draft.department} onChange={(e) => patchDraft(order.id, { department: e.target.value })}><option value="">請選擇</option>{DEPARTMENTS.map((dept) => <option key={dept}>{dept}</option>)}</select></label>
+                      <label><span>行政</span><input aria-label={label('行政')} list="stamp-admin-options" value={draft.admin_name} onChange={(e) => { const name = e.target.value; const dept = defaultDepartmentForAdmin(name); patchDraft(order.id, { admin_name: name, ...(dept ? { department: dept } : {}) }); }} /></label>
+                      <label className="stamp-spec"><span>規格／備註</span>{draft.stamp_type === '木頭章' ? <span className="stamp-no-spec">—</span> : <input aria-label={label('規格／備註')} value={draft.spec_note} onChange={(e) => patchDraft(order.id, { spec_note: e.target.value })} />}</label>
+                      <div className="stamp-detail-actions"><button className="primary-button mini" disabled={!dirty} aria-label={label('儲存修改')} onClick={() => void runAction(() => saveRow(order))}>{savingId === order.id ? '儲存中…' : dirty ? '儲存修改' : '已儲存'}</button><button className="danger-link" aria-label={label('刪除')} onClick={() => void runAction(() => removeRow(order))}>刪除</button></div>
+                    </div></td></tr> : null}
+                  </Fragment>;
+                }) : <tr><td colSpan={8} className="stamp-empty">{keyword ? '沒有符合搜尋條件的印章資料' : '目前沒有待送刻資料，請從上方新增。'}</td></tr>}</tbody>
+              </table>
             </div>
           </section>
 
-          <section className="card full-width-card" style={{ padding: 16 }}>
-            <div className="toolbar-row" style={{ marginBottom: 12 }}>
-              <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
-                <button type="button" className="primary-button" onClick={addRow}>＋ 新增印章</button>
-                <button type="button" className="secondary-button" onClick={toggleAll}>{selectedIds.size === pendingOrders.length && pendingOrders.length ? '取消全選' : '全選待送刻'}</button>
-                <button type="button" className="secondary-button" onClick={() => printReceipt()}>列印簽收單</button>
-                <button type="button" className="secondary-button" onClick={() => printClaimForm()}>列印請款單</button>
-              </div>
-              <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
-                <button type="button" className="secondary-button" onClick={() => openLineMessage()}>LINE 訊息</button>
-                <button type="button" className="primary-button" disabled={creatingBatch} onClick={markSent}>{creatingBatch ? '建立中...' : '建立已送刻批次'}</button>
-              </div>
+          <section className="card stamp-send-card" aria-label="本次送刻">
+            <div className="stamp-send-fields"><h2>本次送刻</h2>
+              <label><span>希望送達日</span><input aria-label="希望送達日" type="date" value={requiredDate} onChange={(e) => setRequiredDate(e.target.value)} /></label>
+              <label><span>送刻者</span><select aria-label="送刻者" value={senderName} onChange={(e) => changeSender(e.target.value)}><option value="">請選擇</option>{SENDER_OPTIONS.map((item) => <option key={item.name}>{item.name}</option>)}</select></label>
+              <label className="stamp-extension"><span>分機</span><input aria-label="送刻者分機" value={senderExtension} readOnly placeholder="自動帶入" /></label>
             </div>
-
-            <div style={{ display: 'grid', gridTemplateColumns: '160px 220px 120px', gap: 12, marginBottom: 12, alignItems: 'end' }}>
-              <label><span>希望送達日</span><input style={inputStyle} type="date" value={requiredDate} onChange={(e) => setRequiredDate(e.target.value)} /></label>
-              <label><span>送刻者</span><select style={inputStyle} value={senderName} onChange={(e) => changeSender(e.target.value)}><option value="">請選擇</option>{SENDER_OPTIONS.map((item) => <option key={item.name} value={item.name}>{item.name}</option>)}</select></label>
-              <label><span>分機</span><input style={inputStyle} value={senderExtension} readOnly placeholder="自動帶入" /></label>
+            <div className="stamp-send-actions"><div className="stamp-selected-summary"><label><input type="checkbox" aria-label="全選待送刻" checked={allVisibleSelected} disabled={!visiblePendingOrders.length} onChange={toggleAll} />全選{keyword ? '搜尋結果' : ''}</label><span>已選 {selectedStats.count} 顆</span><strong>合計 NT${formatMoney(selectedStats.amount)}</strong></div>
+              <div className="stamp-batch-buttons"><button className="secondary-button" disabled={!workingOrders.length} onClick={() => printReceipt()}>列印簽收單</button><button className="secondary-button" disabled={!workingOrders.length} onClick={() => printClaimForm()}>列印請款單</button><button className="secondary-button" disabled={!workingOrders.length} onClick={() => void openLineMessage()}>LINE 訊息</button><button className="primary-button" disabled={!workingOrders.length} onClick={() => void runAction(markSent)}>{creatingBatch ? '建立中…' : '建立已送刻批次'}</button></div>
             </div>
-
-            <div className="subtle-text" style={{ marginBottom: 10 }}>自動帶入：林莞、郭奕君、蔡佩珊＝二部；徐嘉陽、劉詩涵、胡晏婷＝一部；蘇若儀的部門請手動選擇。日期預設為今天，所有欄位新增後皆可自行修改或刪除。</div>
-
-            <div style={{ border: '1px solid #dce5d4', borderRadius: 14, padding: 12, marginBottom: 12, background: '#fff' }}>
-              <div style={{ display: 'flex', alignItems: 'end', gap: 10, flexWrap: 'wrap' }}>
-                <label style={{ flex: '1 1 260px' }}><span>雇主</span><input style={{ ...inputStyle, width: '100%' }} value={singleEmployer} onChange={(e) => setSingleEmployer(e.target.value)} placeholder="輸入雇主名稱" /></label>
-                <label style={{ flex: '1 1 260px' }}><span>工人姓名 / 內容</span><input style={{ ...inputStyle, width: '100%' }} value={singleWorker} onChange={(e) => setSingleWorker(e.target.value)} placeholder="輸入工人姓名或刻印內容" onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); void addSingleQuick(); } }} /></label>
-                <button type="button" className="primary-button" disabled={addingSingle} onClick={addSingleQuick}>{addingSingle ? '新增中...' : '單顆新增'}</button>
-              </div>
-              <div className="subtle-text" style={{ marginTop: 7 }}>單顆新增會自動帶入今天日期、登入行政與對應部門，預設木頭章 1 顆 / $40；新增後仍可在下方逐欄調整。</div>
-            </div>
-
-            <div style={{ border: '1px solid #dce5d4', borderRadius: 14, padding: 12, marginBottom: 14, background: '#fafcf8' }}>
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, marginBottom: 8 }}>
-                <div><strong style={{ color: '#315985' }}>整批複製貼上</strong><div className="subtle-text">貼上什麼就帶入什麼。1 欄＝姓名／內容；2 欄固定＝雇主｜姓名／內容。可用 Excel Tab、逗號或空白分欄；含標題時會依標題對應。新增後所有欄位仍可逐筆修改並儲存。</div></div>
-                <button type="button" className="primary-button" disabled={importingPaste} onClick={importPasteRows}>{importingPaste ? '新增中...' : '批次新增'}</button>
-              </div>
-              <textarea value={pasteText} onChange={(e) => setPasteText(e.target.value)} rows={6} placeholder={'雇主\t工人姓名 / 內容\n宏電\t阿沙里\n美德耐\t黃美奈秀'} style={{ width: '100%', resize: 'vertical', fontFamily: 'inherit' }} />
-            </div>
-
-            <datalist id="stamp-admin-options">
-              {adminOptions.map((admin) => <option key={admin.id} value={admin.display_name} />)}
-              {SENDER_OPTIONS.map((item) => <option key={`sender-${item.name}`} value={item.name} />)}
-            </datalist>
-            <div style={{ overflowX: 'auto' }}>
-              <table style={{ ...tableStyle, minWidth: 1480 }}>
-                <thead>
-                  <tr>
-                    <th style={{ ...thStyle, width: 42 }}></th>
-                    <th style={{ ...thStyle, width: 110 }}>送刻日期</th>
-                    <th style={{ ...thStyle, width: 90 }}>部門</th>
-                    <th style={{ ...thStyle, width: 130 }}>行政</th>
-                    <th style={{ ...thStyle, width: 190 }}>雇主</th>
-                    <th style={{ ...thStyle, width: 190 }}>工人姓名 / 內容</th>
-                    <th style={{ ...thStyle, width: 160 }}>印章種類</th>
-                    <th style={{ ...thStyle, width: 180 }}>規格 / 備註</th>
-                    <th style={{ ...thStyle, width: 75 }}>數量</th>
-                    <th style={{ ...thStyle, width: 85 }}>單價</th>
-                    <th style={{ ...thStyle, width: 95 }}>金額</th>
-                    <th style={{ ...thStyle, width: 140 }}>操作</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {pendingOrders.length ? pendingOrders.map((order) => {
-                    const draft = drafts[order.id] ?? orderToDraft(order);
-                    const amount = Number(draft.quantity || 0) * Number(draft.unit_price || 0);
-                    return (
-                      <tr key={order.id}>
-                        <td style={tdStyle}><input type="checkbox" checked={selectedIds.has(order.id)} onChange={() => toggleSelected(order.id)} /></td>
-                        <td style={tdStyle}><input style={inputStyle} type="date" value={draft.stamp_date} onChange={(e) => patchDraft(order.id, { stamp_date: e.target.value })} /></td>
-                        <td style={tdStyle}><select style={inputStyle} value={draft.department} onChange={(e) => patchDraft(order.id, { department: e.target.value })}><option value="">請選擇</option>{DEPARTMENTS.map((department) => <option key={department} value={department}>{department}</option>)}</select></td>
-                        <td style={tdStyle}><input style={inputStyle} list="stamp-admin-options" value={draft.admin_name} onChange={(e) => { const adminName = e.target.value; const mappedDepartment = defaultDepartmentForAdmin(adminName); patchDraft(order.id, { admin_name: adminName, ...(mappedDepartment ? { department: mappedDepartment } : {}) }); }} placeholder="行政" /></td>
-                        <td style={tdStyle}><input style={inputStyle} value={draft.employer_department} onChange={(e) => patchDraft(order.id, { employer_department: e.target.value })} /></td>
-                        <td style={tdStyle}><input style={inputStyle} value={draft.name_content} onChange={(e) => patchDraft(order.id, { name_content: e.target.value })} /></td>
-                        <td style={tdStyle}><select style={inputStyle} value={draft.stamp_type} onChange={(e) => changeStampType(order.id, e.target.value)}>{STAMP_TYPES.map((type) => <option key={type} value={type}>{type}</option>)}</select></td>
-                        <td style={tdStyle}>{draft.stamp_type === '木頭章' ? <span style={{ color: '#9aa4b2' }}>—</span> : <input style={inputStyle} value={draft.spec_note} onChange={(e) => patchDraft(order.id, { spec_note: e.target.value })} />}</td>
-                        <td style={tdStyle}><input style={inputStyle} inputMode="numeric" value={draft.quantity} onChange={(e) => patchDraft(order.id, { quantity: e.target.value.replace(/\D/g, '') })} /></td>
-                        <td style={tdStyle}><input style={inputStyle} inputMode="numeric" value={draft.unit_price} onChange={(e) => patchDraft(order.id, { unit_price: e.target.value.replace(/[^\d.]/g, '') })} /></td>
-                        <td style={{ ...tdStyle, fontWeight: 900, color: '#27548a', whiteSpace: 'nowrap' }}>${formatMoney(amount)}</td>
-                        <td style={tdStyle}><div style={{ display: 'flex', gap: 6 }}><button type="button" className="secondary-button mini" disabled={savingId === order.id} onClick={() => saveRow(order)}>{savingId === order.id ? '儲存中' : '儲存'}</button><button type="button" className="danger-button mini" onClick={() => removeRow(order)}>刪除</button></div></td>
-                      </tr>
-                    );
-                  }) : <tr><td colSpan={12} style={{ padding: 26, textAlign: 'center', color: '#7b8494' }}>目前沒有待送刻資料。</td></tr>}
-                </tbody>
-              </table>
-            </div>
-            <p className="subtle-text" style={{ marginTop: 10 }}>印章種類預設：木頭章 $40（不顯示規格備註）；連續章（姓名章）規格長 1.2 × 寬 0.8；藍色連續章 $140、不加框、長 3 × 寬 1。除木頭章外，其他印章依部門各自統一開一張收據。特殊印章與其他連續章單價仍可依實際報價調整。</p>
+            {selectedDirtyCount ? <p className="stamp-help">已選取資料有 {selectedDirtyCount} 筆修改，建立批次時會一併儲存。</p> : null}
           </section>
         </>
       ) : (
@@ -1070,13 +1090,13 @@ export function StampOrderPage({ data, profile, reload }: { data: ArcData; profi
             const rows = data.stampOrders.filter((order) => order.batch_id === batch.id && !order.deleted_at);
             return (
               <article key={batch.id} style={{ border: '1px solid #dbe4d6', borderRadius: 16, marginBottom: 12, overflow: 'hidden', background: '#fff' }}>
-                <div style={{ display: 'grid', gridTemplateColumns: 'auto 170px 130px 180px 1fr auto', gap: 14, alignItems: 'center', padding: 14 }}>
+                <div className="stamp-history-heading">
                   <button type="button" className="secondary-button mini" onClick={() => setExpandedBatchIds((current) => { const next = new Set(current); if (next.has(batch.id)) next.delete(batch.id); else next.add(batch.id); return next; })}>{expanded ? '收合' : '展開'}</button>
                   <strong style={{ color: '#2f6198', fontSize: 18 }}>{batch.batch_no}</strong>
                   <div><span style={{ display: 'block', color: '#7b8494', fontSize: 11 }}>送刻日期</span><b>{formatDate(batch.sent_date)}</b></div>
                   <div><span style={{ display: 'block', color: '#7b8494', fontSize: 11 }}>送刻者</span><b>{batch.sender_name}</b></div>
                   <div style={{ display: 'flex', gap: 20, flexWrap: 'wrap' }}><span>一部 {batch.dept1_count} 顆｜${formatMoney(batch.dept1_amount)}</span><span>二部 {batch.dept2_count} 顆｜${formatMoney(batch.dept2_amount)}</span><strong>總計 {batch.total_count} 顆｜${formatMoney(batch.total_amount)}</strong></div>
-                  <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}><button type="button" className="primary-button mini" disabled={savingId === '__batch__'} onClick={() => saveSentBatchChanges(rows)}>{savingId === '__batch__' ? '儲存中...' : '儲存全部修改'}</button><button type="button" className="secondary-button mini" onClick={() => openLineMessage(makeLineMessage({ senderName: batch.sender_name, senderExtension: batch.sender_extension ?? '', requiredDate: batch.required_date, orders: currentOrderValues(rows) }))}>LINE 訊息</button><button type="button" className="secondary-button mini" onClick={() => printReceipt(rows)}>列印簽收單</button><button type="button" className="secondary-button mini" onClick={() => printClaimForm(rows, batch.sender_name, batch.sent_date)}>列印請款單</button></div>
+                  <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}><button type="button" className="primary-button mini" disabled={savingId === '__batch__'} onClick={() => void runAction(() => saveSentBatchChanges(rows))}>{savingId === '__batch__' ? '儲存中...' : '儲存全部修改'}</button><button type="button" className="secondary-button mini" onClick={() => openLineMessage(makeLineMessage({ senderName: batch.sender_name, senderExtension: batch.sender_extension ?? '', requiredDate: batch.required_date, orders: currentOrderValues(rows) }))}>LINE 訊息</button><button type="button" className="secondary-button mini" onClick={() => printReceipt(rows)}>列印簽收單</button><button type="button" className="secondary-button mini" onClick={() => printClaimForm(rows, batch.sender_name, batch.sent_date)}>列印請款單</button></div>
                 </div>
                 {expanded ? (
                   <div style={{ borderTop: '1px solid #e7ece3', padding: 14, overflowX: 'auto' }}>
@@ -1096,7 +1116,7 @@ export function StampOrderPage({ data, profile, reload }: { data: ArcData; profi
                           <td style={tdStyle}><input style={inputStyle} inputMode="numeric" value={draft.quantity} onChange={(e) => patchDraft(row.id, { quantity: e.target.value.replace(/\D/g, '') })} /></td>
                           <td style={tdStyle}><input style={inputStyle} inputMode="numeric" value={draft.unit_price} onChange={(e) => patchDraft(row.id, { unit_price: e.target.value.replace(/[^\d.]/g, '') })} /></td>
                           <td style={{ ...tdStyle, fontWeight: 900, color: '#27548a', whiteSpace: 'nowrap' }}>${formatMoney(amount)}</td>
-                          <td style={tdStyle}><div style={{ display: 'flex', gap: 6 }}><button type="button" className={draftChanged(row, draft) ? 'primary-button mini' : 'secondary-button mini'} disabled={savingId === row.id || !draftChanged(row, draft)} onClick={() => saveRow(row)}>{savingId === row.id ? '儲存中' : (draftChanged(row, draft) ? '儲存修改' : '已儲存')}</button><button type="button" className="danger-button mini" onClick={() => removeRow(row)}>刪除</button></div></td>
+                          <td style={tdStyle}><div style={{ display: 'flex', gap: 6 }}><button type="button" className={draftChanged(row, draft) ? 'primary-button mini' : 'secondary-button mini'} disabled={savingId === row.id || !draftChanged(row, draft)} onClick={() => void runAction(() => saveRow(row))}>{savingId === row.id ? '儲存中' : (draftChanged(row, draft) ? '儲存修改' : '已儲存')}</button><button type="button" className="danger-button mini" onClick={() => void runAction(() => removeRow(row))}>刪除</button></div></td>
                         </tr>;
                       })}</tbody>
                     </table>
@@ -1107,6 +1127,7 @@ export function StampOrderPage({ data, profile, reload }: { data: ArcData; profi
           }) : <div style={{ padding: 28, textAlign: 'center', color: '#7b8494' }}>目前沒有已送刻批次紀錄。</div>}
         </section>
       )}
+      </fieldset>
       {linePreview !== null ? (
         <Modal title="LINE 訊息" onClose={() => setLinePreview(null)}>
           <textarea
@@ -1124,4 +1145,5 @@ export function StampOrderPage({ data, profile, reload }: { data: ArcData; profi
     </div>
   );
 }
+
 

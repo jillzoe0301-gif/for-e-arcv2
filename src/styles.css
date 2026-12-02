@@ -1634,3 +1634,99 @@ body:has(.fax-page) { background: #f4f6f9; }
   .fax-history-batch { padding: 14px; }
   .fax-history-batch-heading > div:first-child { align-items: baseline; }
 }
+
+/* Stamp entry: compact forms, expandable secondary fields and one batch action area. */
+body:has(.stamp-page) { background: #f4f6f9; }
+.top-navigation-shell:has(.stamp-page) { --bg: #f4f6f9; }
+.stamp-page { --bg: #f4f6f9; --line: #dce5f0; color: #2d405c; }
+.stamp-workspace { display: grid; gap: 18px; margin: 0; padding: 0; border: 0; min-width: 0; }
+.stamp-page .card { border-color: #dce5f0; background: #fff; min-width: 0; }
+.stamp-tab-heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; }
+.stamp-page .tabs button { border-radius: 10px; padding: 11px 26px; }
+.stamp-total { color: #28578b; font-size: 21px; }
+.stamp-entry-card, .stamp-list-card, .stamp-send-card { padding: 20px; }
+.stamp-entry-tabs { display: flex; gap: 10px; margin-bottom: 14px; }
+.stamp-entry-tabs button { border: 1px solid #d5dfeb; background: #fff; color: #315985; border-radius: 8px; padding: 9px 26px; font-weight: 700; }
+.stamp-entry-tabs button.active { background: #dfedfc; border-color: #dfedfc; }
+.stamp-page input:not([type=checkbox]), .stamp-page select, .stamp-page textarea { min-width: 0; width: 100%; min-height: 41px; border: 1px solid #d5dfeb; background: #fff; border-radius: 8px; padding: 8px 10px; font-size: 14px; }
+.stamp-page input:focus, .stamp-page select:focus, .stamp-page textarea:focus { outline: 2px solid #d7e6f8; border-color: #456f9e; outline-offset: 1px; }
+.stamp-page input[type=checkbox] { width: 18px; height: 18px; accent-color: #315f93; }
+.stamp-page input[readonly] { background: #f0f2f5; color: #657287; }
+.stamp-page label { color: #315985; }
+.stamp-single-fields { display: grid; grid-template-columns: minmax(180px, 1.5fr) minmax(220px, 1.5fr) minmax(175px, 1fr) 85px auto; gap: 16px; align-items: end; }
+.stamp-single-fields label, .stamp-details label { display: grid; gap: 6px; }
+.stamp-single-fields > button { min-height: 42px; white-space: nowrap; }
+.stamp-help { color: #68798f; font-size: 13px; line-height: 1.6; margin: 10px 0 0; }
+.stamp-paste-panel > label { display: grid; gap: 10px; }
+.stamp-paste-panel textarea { resize: vertical; line-height: 1.65; }
+.stamp-paste-footer { display: flex; gap: 16px; justify-content: space-between; align-items: center; margin-top: 10px; }
+.stamp-paste-footer .stamp-help { margin: 0; }
+.stamp-paste-footer button { flex-shrink: 0; }
+.stamp-list-heading { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-bottom: 16px; }
+.stamp-page h2 { color: #28578b; margin: 0; font-size: 21px; }
+.stamp-department-totals { display: flex; flex-wrap: wrap; gap: 8px; }
+.stamp-department-totals > span { background: #edf4ff; border-radius: 18px; padding: 7px 12px; font-size: 13px; color: #315985; font-weight: 600; }
+.stamp-department-totals > .stamp-needs-department { color: #916523; background: #fff3dc; }
+.stamp-list-heading input.stamp-search { margin-left: auto; flex: 0 1 260px; width: 260px; }
+.stamp-table-wrap { border-color: #dce5f0; }
+.stamp-pending-table { min-width: 1000px; table-layout: fixed; }
+.stamp-pending-table th { background: #f0f4f9; }
+.stamp-pending-table th:nth-child(1) { width: 4%; }
+.stamp-pending-table th:nth-child(2) { width: 17%; }
+.stamp-pending-table th:nth-child(3) { width: 22%; }
+.stamp-pending-table th:nth-child(4) { width: 19%; }
+.stamp-pending-table th:nth-child(5) { width: 8%; }
+.stamp-pending-table th:nth-child(6) { width: 9%; }
+.stamp-pending-table th:nth-child(7) { width: 8%; }
+.stamp-pending-table th:nth-child(8) { width: 13%; }
+.stamp-pending-table td { padding: 10px 8px; border-color: #e6edf5; }
+.stamp-pending-table td:first-child { text-align: center; }
+.stamp-pending-table tr:hover td { background: #f7faff; }
+.stamp-pending-table .stamp-expanded-row td { border-bottom: 0; }
+.stamp-pending-table .stamp-details-row > td { padding: 0 10px 12px 48px; text-align: left; }
+.stamp-details { display: flex; gap: 16px; flex-wrap: wrap; align-items: end; padding: 14px; border-radius: 10px; background: #edf4ff; }
+.stamp-details label { width: 155px; font-size: 13px; }
+.stamp-details .stamp-spec { flex: 1 1 190px; }
+.stamp-no-spec { display: flex; align-items: center; min-height: 41px; color: #8792a4; }
+.stamp-detail-actions { display: flex; gap: 18px; align-items: center; min-height: 41px; margin-left: auto; }
+.stamp-row-actions { display: flex; gap: 5px; flex-direction: column; align-items: flex-start; }
+.stamp-row-actions button { white-space: nowrap; }
+.stamp-save-link, .stamp-missing-info { border: 0; padding: 3px 0; background: transparent; color: #315985; font-size: 12px; }
+.stamp-missing-info { color: #916523; text-align: left; }
+.stamp-amount { color: #28578b; font-size: 17px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.stamp-empty { text-align: center; color: #68798f; padding: 28px !important; }
+.stamp-send-fields { display: flex; align-items: center; flex-wrap: wrap; gap: 16px 24px; padding-bottom: 18px; border-bottom: 1px solid #e1e7ef; }
+.stamp-send-fields > label { display: flex; align-items: center; gap: 10px; white-space: nowrap; }
+.stamp-send-fields input, .stamp-send-fields select { width: 175px !important; }
+.stamp-send-fields .stamp-extension input { width: 90px !important; }
+.stamp-send-actions { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 18px; padding-top: 18px; }
+.stamp-selected-summary { display: flex; align-items: center; flex-wrap: wrap; gap: 18px; }
+.stamp-selected-summary label { display: flex; align-items: center; gap: 7px; white-space: nowrap; }
+.stamp-selected-summary strong { color: #28578b; font-size: 21px; }
+.stamp-batch-buttons { display: flex; flex-wrap: wrap; gap: 10px; }
+.stamp-batch-buttons button { min-height: 42px; }
+.stamp-history-heading { display: flex; gap: 16px; flex-wrap: wrap; align-items: center; padding: 16px; }
+.stamp-page button:disabled { opacity: .5; cursor: not-allowed; }
+@media (max-width: 1100px) {
+  .stamp-single-fields { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 130px; gap: 12px; }
+  .stamp-single-fields label:nth-child(2) { grid-column: span 2; }
+  .stamp-single-fields label:nth-child(3) { grid-column: 1; }
+  .stamp-single-fields label:nth-child(4) { grid-column: 2; }
+}
+@media (max-width: 760px) {
+  .stamp-entry-card, .stamp-list-card, .stamp-send-card { padding: 14px; }
+  .stamp-total { font-size: 17px; }
+  .stamp-single-fields { grid-template-columns: minmax(0, 1fr) 90px; }
+  .stamp-single-fields label:nth-child(1), .stamp-single-fields label:nth-child(2), .stamp-single-fields > button { grid-column: 1 / -1; }
+  .stamp-paste-footer { align-items: stretch; flex-direction: column; }
+  .stamp-list-heading input.stamp-search { width: auto; flex: 1 1 200px; margin: 0; }
+  .stamp-department-totals { order: 1; width: 100%; }
+  .stamp-send-fields { align-items: stretch; flex-direction: column; gap: 12px; }
+  .stamp-send-fields label { justify-content: space-between; }
+  .stamp-send-fields input, .stamp-send-fields select { width: 65% !important; }
+  .stamp-send-fields .stamp-extension input { width: 65% !important; }
+  .stamp-send-actions { align-items: stretch; }
+  .stamp-selected-summary { gap: 12px; }
+  .stamp-batch-buttons { width: 100%; display: grid; grid-template-columns: 1fr 1fr; }
+  .stamp-batch-buttons button { padding: 10px; }
+}
