@@ -61,6 +61,10 @@ const MAIN_STATUSES: CaseStatus[] = ['pending_payment', 'paid', 'pending_pickup'
 const OTHER_STATUSES = (Object.keys(caseStatusLabels) as CaseStatus[]).filter((value) => !MAIN_STATUSES.includes(value));
 type DateFilter = 'all' | 'today' | 'month' | 'lastMonth' | 'custom';
 function displayDate(value?: string | null) { return formatDate(value).replace(/-/g, '/'); }
+function displayValue(value?: string | null, placeholder = '未填') {
+  const filled = Boolean(value?.trim());
+  return <span className={filled ? undefined : 'case-query-empty-value'}>{filled ? value : placeholder}</span>;
+}
 
 export function CaseSearchPage({ data, profile, reload }: { data: ArcData; profile: Profile | null; reload: () => Promise<void> }) {
   const { pushToast } = useToast();
@@ -324,13 +328,13 @@ export function CaseSearchPage({ data, profile, reload }: { data: ArcData; profi
     return row.status === 'completed' ? row.pickup_date || row.expected_pickup_date : null;
   }
   function pickupCell(row: ArcCase) {
-    if (row.status === 'completed') return <div className="case-query-pickup"><small>已領件</small><span>{displayDate(actualPickupDate(row)) || '日期未填'}</span></div>;
+    if (row.status === 'completed') return <div className="case-query-pickup"><small>已領件</small><span>{displayValue(displayDate(actualPickupDate(row)), '日期未填')}</span></div>;
     const date = expectedPickupDate(row);
     if (date) return <div className="case-query-pickup"><small>預計領件</small><span>{displayDate(date)}</span></div>;
     return <span className="case-query-muted">{['pending_payment', 'paid', 'pending_pickup', 'not_received'].includes(row.status) ? '待排定' : '—'}</span>;
   }
   function detail(label: string, value: string) {
-    return <div><dt>{label}</dt><dd>{value || '未填'}</dd></div>;
+    return <div><dt>{label}</dt><dd>{displayValue(value)}</dd></div>;
   }
 
   return (
@@ -363,13 +367,13 @@ export function CaseSearchPage({ data, profile, reload }: { data: ArcData; profi
                 const expanded = expandedIds.has(row.id);
                 const oldCard = Boolean(row.old_card_checked ?? data.applicationItems.find((item) => item.id === row.application_item_id)?.requires_old_card);
                 return <Fragment key={row.id}>
-                  {sortByEmployer && employer !== previousEmployer ? <tr className="case-query-employer-group"><th colSpan={7} scope="rowgroup">{employer}<span>{employerCounts.get(employer) ?? 0} 件</span></th></tr> : null}
+                  {sortByEmployer && employer !== previousEmployer ? <tr className="case-query-employer-group"><th colSpan={7} scope="rowgroup">{displayValue(row.employer_name, '未填雇主')}<span>{employerCounts.get(employer) ?? 0} 件</span></th></tr> : null}
                   <tr className={`case-query-row${expanded ? ' is-expanded' : ''}`} data-case-id={row.id}>
-                    <td className="case-query-identity"><span className="case-query-employer">{employer}</span><strong className="case-query-worker">{row.worker_name || '未填姓名'}</strong><small>{brokerName(row)}<span>｜</span>{row.case_no}</small></td>
+                    <td className="case-query-identity"><span className="case-query-employer">{displayValue(row.employer_name, '未填雇主')}</span><strong className="case-query-worker">{displayValue(row.worker_name, '未填姓名')}</strong><small>{brokerName(row)}<span>｜</span>{row.case_no}</small></td>
                     <td data-label="目前狀態">{statusCell(row)}</td>
-                    <td data-label="申請項目／金額"><div className="case-query-item"><strong>{applicationItemName(row) || '未填項目'}</strong><span>NT${formatMoney(row.amount)} · {row.copy_count ?? 1} 張</span></div></td>
-                    <td data-label="送件承辦">{staffFullName(row.handler_name) || '未填'}</td>
-                    <td data-label="申請日" className="case-query-date">{displayDate(row.application_date) || '未填'}</td>
+                    <td data-label="申請項目／金額"><div className="case-query-item"><strong>{displayValue(applicationItemName(row), '未填項目')}</strong><span>NT${formatMoney(row.amount)} · {row.copy_count ?? 1} 張</span></div></td>
+                    <td data-label="送件承辦">{displayValue(staffFullName(row.handler_name))}</td>
+                    <td data-label="申請日" className="case-query-date">{displayValue(displayDate(row.application_date))}</td>
                     <td data-label="領件資訊">{pickupCell(row)}</td>
                     <td className="case-query-actions"><button type="button" className="secondary-button mini" aria-label={`${row.worker_name} ${expanded ? '收合明細' : '展開明細'}`} aria-expanded={expanded} aria-controls={`case-details-${row.id}`} onClick={() => toggleExpanded(row.id)}>{expanded ? '收合 ▴' : '展開 ▾'}</button>{profile ? <button type="button" className="case-query-more" aria-label={`${row.worker_name} 更多操作`} onClick={() => setActionCase(row)}>⋯</button> : null}</td>
                   </tr>
@@ -379,7 +383,7 @@ export function CaseSearchPage({ data, profile, reload }: { data: ArcData; profi
                       {detail('團號', row.group_no ?? '')}{detail('收費日期', displayDate(row.payment_date))}{detail('傳真日', displayDate(row.fax_date))}{detail('繳費承辦', paymentHandlerName(row))}
                       {detail('入境日', displayDate(row.entry_date))}{detail(row.status === 'completed' ? '實際領件' : '預計領件', displayDate(row.status === 'completed' ? actualPickupDate(row) : expectedPickupDate(row)))}{detail('舊卡', oldCard ? '已勾選' : '未勾選')}
                     </dl>
-                    <div className="case-query-detail-footer"><p>備註：{row.note?.trim() || '無'}{row.cancelled_reason ? <span className="case-query-cancel-reason">取消原因：{row.cancelled_reason}</span> : null}</p>{profile ? <button type="button" className="secondary-button mini" aria-label={`${row.worker_name} 修改資料`} onClick={() => openEdit(row)}>修改資料</button> : null}</div>
+                    <div className="case-query-detail-footer"><p>備註：{displayValue(row.note, '無')}{row.cancelled_reason ? <span className="case-query-cancel-reason">取消原因：{row.cancelled_reason}</span> : null}</p>{profile ? <button type="button" className="secondary-button mini" aria-label={`${row.worker_name} 修改資料`} onClick={() => openEdit(row)}>修改資料</button> : null}</div>
                   </div></td></tr> : null}
                 </Fragment>;
               }) : <tr><td colSpan={7} className="case-query-empty">查無案件資料，請調整搜尋條件。</td></tr>}
