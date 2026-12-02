@@ -272,6 +272,7 @@ export interface PickupRecord {
 }
 
 export interface PickupRecordItem {
+  snapshot?: Partial<ArcCase> & { fax_pickup_item_id?: string | null };
   id: string;
   record_id: string;
   case_id: string;
@@ -406,3 +407,4 @@ export interface ToastMessage {
   title: string;
   message?: string;
 }
+

@@ -1609,3 +1609,28 @@ input[type="checkbox"] {
 body:has(.fax-page) { background: #f4f6f9; }
 .fax-page { --bg: #f4f6f9; --line: #dce5f0; }
 .fax-entry-table-wrap { border-color: #dce5f0; }
+
+/* Pickup records are grouped by day, with every batch available to expand. */
+.fax-history-help { color: #68798f; font-size: 14px; line-height: 1.6; margin: 8px 0 20px; }
+.fax-history-day { margin-top: 12px; border: 1px solid #dce5f0; border-radius: 12px; overflow: hidden; }
+.fax-history-day > summary { cursor: pointer; display: flex; align-items: center; flex-wrap: wrap; gap: 12px 20px; padding: 19px 20px; background: #f0f5fc; color: #315985; list-style: none; }
+.fax-history-day > summary::-webkit-details-marker { display: none; }
+.fax-history-day > summary:focus-visible { outline: 2px solid #315f93; outline-offset: -3px; }
+.fax-history-day > summary > strong { font-size: 19px; }
+.fax-history-count { font-weight: 700; padding: 6px 12px; background: #fff; border: 1px solid #dce5f0; border-radius: 8px; }
+.fax-history-toggle { margin-left: auto; font-size: 14px; font-weight: 600; }
+.fax-history-toggle span:last-child, .fax-history-day[open] > summary .fax-history-toggle span:first-child { display: none; }
+.fax-history-day[open] > summary .fax-history-toggle span:last-child { display: inline; }
+.fax-history-batch { padding: 20px; border-top: 1px solid #dce5f0; min-width: 0; }
+.fax-history-batch-heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 16px; }
+.fax-history-batch-heading > div:first-child { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; }
+.fax-history-batch-heading small { color: #68798f; }
+.fax-history-table { min-width: 950px; }
+.fax-history-table th { background: #f0f4f9; }
+.fax-history-order { color: #315985; font-size: 18px; font-variant-numeric: tabular-nums; }
+@media (max-width: 760px) {
+  .fax-history-day > summary { gap: 10px; padding: 14px; }
+  .fax-history-count { font-size: 14px; }
+  .fax-history-batch { padding: 14px; }
+  .fax-history-batch-heading > div:first-child { align-items: baseline; }
+}

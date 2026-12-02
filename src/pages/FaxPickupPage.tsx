@@ -4,11 +4,12 @@ import { DataTable } from '../components/DataTable';
 import { Modal } from '../components/Modal';
 import { PageHeader } from '../components/PageHeader';
 import { SearchInput } from '../components/SearchInput';
-import { CaseStatusBadge } from '../components/StatusBadge';
+import { PickupRecordHistory } from '../components/PickupRecordHistory';
+import { pickupHistoryEntries } from '../utils/pickupHistory';
 import { useToast } from '../context/ToastContext';
 import type { ArcCase, ArcData, FaxPickupItem, PickupRecord, PickupRecordItem, Profile } from '../types';
 import { formatDate, nextWeekThursday, parseDateLoose, todayTaipei } from '../utils/date';
-import { canCompletePickup, canDeletePickupRecord } from '../utils/permissions';
+import { canCompletePickup } from '../utils/permissions';
 import { printFaxAndSignatureSheets, printFaxPickupSheet, printSignatureSheet } from '../utils/print';
 import type { PrintRow, SignaturePrintRow } from '../utils/print';
 import { rowMatchesKeyword } from '../utils/search';
@@ -83,7 +84,6 @@ export function FaxPickupPage({ data, profile, reload }: { data: ArcData; profil
       String(a.foreign_no_last5).localeCompare(String(b.foreign_no_last5), 'zh-Hant', { numeric: true })
     ), [data.cases, activePendingPlans, planDate]);
 
-  const activePickupRecords = useMemo(() => data.pickupRecords.filter((record) => !record.deleted_at), [data.pickupRecords]);
 
   function isOldCardChecked(caseRow: ArcCase) {
     const appItem = data.applicationItems.find((item) => item.id === caseRow.application_item_id);
@@ -375,19 +375,9 @@ export function FaxPickupPage({ data, profile, reload }: { data: ArcData; profil
 
   function rowsForPickupRecord(record: PickupRecord): PrintRow[] {
     const rows: PrintRow[] = [];
-    data.pickupRecordItems
-      .filter((item) => item.record_id === record.id)
-      .forEach((recordItem) => {
-        const foundCase = data.cases.find((caseEntry) => caseEntry.id === recordItem.case_id);
-        if (!foundCase) return;
-        const matchingPlans = data.faxPickupItems
-          .filter((item) =>
-            item.case_id === recordItem.case_id &&
-            !item.deleted_at &&
-            normalizePickupDateValue(item.expected_pickup_date) === normalizePickupDateValue(record.pickup_date)
-          )
-          .sort((a, b) => String(b.created_at ?? '').localeCompare(String(a.created_at ?? '')));
-        const caseRow = caseWithFaxPlan(foundCase, matchingPlans[0]);
+    pickupHistoryEntries(data, record).forEach((entry) => {
+        if (!entry.caseRow) return;
+        const caseRow = { ...entry.caseRow, ...entry.display };
         rows.push({
           caseRow,
           appItem: data.applicationItems.find((item) => item.id === caseRow.application_item_id),
@@ -443,7 +433,7 @@ export function FaxPickupPage({ data, profile, reload }: { data: ArcData; profil
     // Only untouched rows follow the new default. Existing numbers/dates never move silently.
     for (const row of readyCases) {
       const draft = draftFor(row);
-      if (!draft.receipt_no && !draft.foreign_no_last5 && !draft.receipt_order && !row.expected_pickup_date && draft.expected_pickup_date === previous && drafts[row.id]) {
+      if (!draft.receipt_no && !draft.foreign_no_last5 && !draft.receipt_order && draft.expected_pickup_date === previous && drafts[row.id]) {
         setDraft(row.id, 'expected_pickup_date', value);
       }
     }
@@ -465,24 +455,6 @@ export function FaxPickupPage({ data, profile, reload }: { data: ArcData; profil
     { key: 'action', title: '操作', render: (row: { plan: FaxPickupItem; caseRow: ArcCase }) => <button className="danger-link" disabled={busy} onClick={() => void runAction(() => removePlan(row))}>移除</button> }
   ];
 
-  function totalCopyCountForRecord(record: PickupRecord) {
-    const items = data.pickupRecordItems.filter((item) => item.record_id === record.id);
-    return items.reduce((sum, item) => {
-      const caseRow = data.cases.find((caseEntry) => caseEntry.id === item.case_id);
-      const count = Number(caseRow?.copy_count ?? 1);
-      return sum + (Number.isInteger(count) && count > 0 ? count : 1);
-    }, 0);
-  }
-
-  const recordColumns = [
-    { key: 'record_no', title: '紀錄編號', render: (row: PickupRecord) => row.record_no },
-    { key: 'pickup_date', title: '領件日期', render: (row: PickupRecord) => formatDate(row.pickup_date) },
-    { key: 'created_at', title: '建立日期', render: (row: PickupRecord) => formatDate(row.created_at) },
-    { key: 'creator', title: '建立人', render: (row: PickupRecord) => row.created_by_name ?? '' },
-    { key: 'count', title: '本次案件數', render: (row: PickupRecord) => `${row.case_count} 件` },
-    { key: 'totalCopy', title: '本次總張數', render: (row: PickupRecord) => `${row.total_copy_count ?? totalCopyCountForRecord(row)} 張` },
-    { key: 'action', title: '操作', render: (row: PickupRecord) => <div className="action-stack horizontal compact-actions"><button className="secondary-button mini" onClick={() => printRecordFax(row)}>補印傳真領件單</button><button className="secondary-button mini" onClick={() => printRecordSignature(row)}>列印簽收單</button>{canDeletePickupRecord(profile?.role) ? <button className="danger-link" onClick={() => setDeleteTarget(row)}>刪除</button> : null}</div> }
-  ];
 
   return (
     <div className="page-content fax-page">
@@ -497,7 +469,7 @@ export function FaxPickupPage({ data, profile, reload }: { data: ArcData; profil
             <label className="fax-default-date"><span>預設領件日</span><input aria-label="預設領件日" type="date" value={defaultPickupDate} onChange={(event) => changeDefaultDate(event.target.value)} /></label>
             <button type="button" className="primary-button" disabled={!filledCount || waitingForSave || busy} onClick={() => void runAction(addFilledDraftsToPlan)}>{busy ? '處理中…' : `將已填妥 ${filledCount} 筆加入預計`}</button>
           </div>
-          <div className="fax-auto-number-note"><strong>✓ 收件編號＋外字五碼填齊，自動帶入收據序號</strong><span>同一領件日接續編號，可手動調整</span></div>
+          <div className="fax-auto-number-note"><strong>✓ 收件編號＋外字五碼填齊，自動帶入收據序號</strong><span>依當天件數接續編號，略過已用序號；更改領件日會重新編號</span></div>
           <div className="table-wrap fax-entry-table-wrap">
             <table className="data-table fax-entry-table">
               <thead><tr>{['雇主／工人', '收件編號', '外字五碼', '收據序號', '張數', '領件日', '狀態', '操作'].map((label) => <th key={label}>{label}</th>)}</tr></thead>
@@ -546,25 +518,9 @@ export function FaxPickupPage({ data, profile, reload }: { data: ArcData; profil
         </div>
         <DataTable columns={planColumns} rows={planRows} rowKey={(row) => row.plan.id} emptyText="此領件日沒有預計領件資料" />
       </section> : null}
-      {activeTab === 'records' ? <section className="card full-width-card" aria-label="領件紀錄">
-        <h2>傳真領件紀錄</h2>
-        <DataTable columns={recordColumns} rows={activePickupRecords} rowKey={(row) => row.id} emptyText="目前沒有傳真領件紀錄" />
-        {activePickupRecords.slice(0, 5).map((record) => {
-          const items = data.pickupRecordItems.filter((item) => item.record_id === record.id).map((recordItem) => ({ recordItem, caseRow: data.cases.find((caseRow) => caseRow.id === recordItem.case_id) })).filter((entry): entry is { recordItem: PickupRecordItem; caseRow: ArcCase } => Boolean(entry.caseRow));
-          return (
-            <details className="record-detail" key={record.id}>
-              <summary>{record.record_no} 明細</summary>
-              {items.map((entry) => (
-                <div className="record-detail-row" key={entry.recordItem.id}>
-                  <span>{entry.caseRow.employer_name}｜{entry.caseRow.worker_name}｜張數 {entry.caseRow.copy_count ?? 1}｜{entry.caseRow.handler_name}</span>
-                  <CaseStatusBadge status={entry.caseRow.status} />
-                  {entry.recordItem.status !== 'not_received' ? <button className="danger-link" disabled={busy} onClick={() => void runAction(() => markNotReceived(entry))}>本次未領到</button> : null}
-                </div>
-              ))}
-            </details>
-          );
-        })}
-      </section> : null}
+      {activeTab === 'records' ? <PickupRecordHistory data={data} profile={profile} busy={busy}
+        onPrintFax={printRecordFax} onPrintSignature={printRecordSignature} onDelete={setDeleteTarget}
+        onNotReceived={(entry) => void runAction(() => markNotReceived(entry))} /> : null}
       {pickedUpTarget ? (
         <Modal title="確認已領件" onClose={() => setPickedUpTarget(null)}>
           <p>請輸入實際領件日，完成後案件會自移民署傳真領件與預計領件區移除，並保留於案件查詢。</p>

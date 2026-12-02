@@ -20,7 +20,8 @@ export function faxDraftForCase(row: ArcCase, items: ApplicationItem[], defaultD
     foreign_no_last5: row.foreign_no_last5 ?? '',
     receipt_order: row.receipt_order ? String(row.receipt_order).padStart(3, '0') : '',
     copy_count: String(row.copy_count ?? 1),
-    expected_pickup_date: row.expected_pickup_date ?? defaultDate,
+    expected_pickup_date: row.receipt_no?.trim() || row.foreign_no_last5?.trim() || row.receipt_order || row.fax_date || row.pickup_status
+      ? row.expected_pickup_date ?? defaultDate : defaultDate,
     fax_date: row.fax_date ?? todayTaipei(),
     old_card_checked: row.old_card_checked ?? Boolean(items.find((item) => item.id === row.application_item_id)?.requires_old_card),
     handler_last4: row.handler_last4 ?? ''

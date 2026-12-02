@@ -76,7 +76,7 @@ export function useFaxDrafts(data: ArcData, defaultDate: string, reload: () => P
     if (!row) return;
     const current = draftFor(row);
     if (current[key] === value) return;
-    draftRef.current[caseId] = { ...current, [key]: value };
+    draftRef.current[caseId] = { ...current, [key]: value, ...(key === 'expected_pickup_date' ? { receipt_order: '' } : {}) };
     dirty.current.add(caseId);
     publish();
     state(caseId, { status: 'pending' });
