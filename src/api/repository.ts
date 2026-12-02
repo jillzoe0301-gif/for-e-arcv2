@@ -1,3 +1,4 @@
+import type { FaxDraft } from '../utils/faxDraft';
 import { supabase } from '../lib/supabase';
 import type {
   AccountTransaction,
@@ -22,7 +23,7 @@ import type {
   StampBatch,
   StampOrder
 } from '../types';
-import { nextAvailablePickupDay, todayTaipei } from '../utils/date';
+import { nextAvailablePickupDay, parseDateLoose, todayTaipei } from '../utils/date';
 import { sortBrokers, sortPeople } from '../utils/sort';
 import { staffFullName } from '../utils/personNames';
 
@@ -1331,6 +1332,17 @@ export async function adjustAccountBalance(account: BankAccount, nextBalance: nu
   });
 }
 
+/** Save only fax-entry fields; the database assigns missing sequence numbers atomically. */
+export async function saveFaxPickupDraft(caseId: string, draft: FaxDraft): Promise<ArcCase> {
+  const { data, error } = await supabase.rpc('arc_save_fax_draft', {
+    p_case_id: caseId,
+    p_draft: { ...draft, payment_date: parseDateLoose(draft.payment_date), expected_pickup_date: parseDateLoose(draft.expected_pickup_date), fax_date: parseDateLoose(draft.fax_date), receipt_no: draft.receipt_no.trim(), foreign_no_last5: draft.foreign_no_last5.trim(), receipt_order: draft.receipt_order.trim() || null }
+  });
+  if (error) throw error;
+  if (!data?.id) throw new Error('領件資料未儲存，請重試。');
+  return data as ArcCase;
+}
+
 export async function addFaxPickupPlan(params: {
   caseRow: ArcCase;
   receiptNo: string;
@@ -1349,11 +1361,11 @@ export async function addFaxPickupPlan(params: {
   const normalizedOrder = Number(String(receiptOrder ?? '').trim());
   const normalizedCopyCount = Number(copyCount ?? caseRow.copy_count ?? 1);
   if (!Number.isInteger(normalizedCopyCount) || normalizedCopyCount <= 0) throw new Error('張數格式不正確，請輸入正整數。');
-  // V13.44：取消收據順序唯一限制。
-  // 收據順序只做數字格式保存，不再因同日同序號阻擋。
+  if (!Number.isInteger(normalizedOrder) || normalizedOrder <= 0) throw new Error('收據序號請輸入正整數。');
+  // Keep the number already saved by the draft RPC; database conflicts must surface instead of renumbering.
 
   // 重新移入同一案件時，先取消同一案件殘留的 pending 暫存，避免同一案件重複存在預計領件區。
-  // 不檢查也不鎖定其他案件的收據順序。
+  // The active-plan unique constraint remains the final guard against concurrent inserts.
   const { error: releaseError } = await supabase
     .from('fax_pickup_items')
     .update({ status: 'cancelled', deleted_at: new Date().toISOString(), updated_by: actor?.id })
@@ -2155,4 +2167,5 @@ export async function createStampBatch(
   });
   return normalized as StampBatch;
 }
+
 

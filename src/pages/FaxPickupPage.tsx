@@ -1,26 +1,31 @@
-import { useMemo, useState } from 'react';
-import { addFaxPickupPlan, createPickupRecord, deletePickupRecord, markCasePickedUp, markPickupNotReceived, removeFaxPickupPlan, updateCaseFaxOptions } from '../api/repository';
+import { Fragment, useMemo, useRef, useState } from 'react';
+import { addFaxPickupPlan, createPickupRecord, deletePickupRecord, markCasePickedUp, markPickupNotReceived, removeFaxPickupPlan } from '../api/repository';
 import { DataTable } from '../components/DataTable';
 import { Modal } from '../components/Modal';
 import { PageHeader } from '../components/PageHeader';
 import { SearchInput } from '../components/SearchInput';
 import { CaseStatusBadge } from '../components/StatusBadge';
 import { useToast } from '../context/ToastContext';
-import type { ArcCase, ArcData, ApplicationItem, FaxPickupItem, PickupRecord, PickupRecordItem, Profile } from '../types';
-import { formatDate, nextWeekThursday, parseDateLoose, taipeiWeekday, todayTaipei } from '../utils/date';
+import type { ArcCase, ArcData, FaxPickupItem, PickupRecord, PickupRecordItem, Profile } from '../types';
+import { formatDate, nextWeekThursday, parseDateLoose, todayTaipei } from '../utils/date';
 import { canCompletePickup, canDeletePickupRecord } from '../utils/permissions';
 import { printFaxAndSignatureSheets, printFaxPickupSheet, printSignatureSheet } from '../utils/print';
 import type { PrintRow, SignaturePrintRow } from '../utils/print';
 import { rowMatchesKeyword } from '../utils/search';
 
-type FaxDraft = { payment_date: string; receipt_no: string; foreign_no_last5: string; receipt_order: string; copy_count: string; expected_pickup_date: string; fax_date: string; old_card_checked: boolean; handler_last4: string };
-type DraftMap = Record<string, FaxDraft>;
+import { useFaxDrafts } from '../hooks/useFaxDrafts';
+import { faxDraftError, positiveIntegerText } from '../utils/faxDraft';
 
 export function FaxPickupPage({ data, profile, reload }: { data: ArcData; profile: Profile | null; reload: () => Promise<void> }) {
   const { pushToast } = useToast();
   const [keyword, setKeyword] = useState('');
   const [planDate, setPlanDate] = useState(nextWeekThursday());
-  const [drafts, setDrafts] = useState<DraftMap>({});
+  const [defaultPickupDate, setDefaultPickupDate] = useState(nextWeekThursday());
+  const { drafts, draftFor, setDraft, save, flush, forget, saveStates } = useFaxDrafts(data, defaultPickupDate, reload);
+  const [activeTab, setActiveTab] = useState<'ready' | 'planned' | 'records'>('ready');
+  const [expandedIds, setExpandedIds] = useState<Set<string>>(new Set());
+  const [busy, setBusy] = useState(false);
+  const actionLock = useRef(false);
   const [selectedPlanIds, setSelectedPlanIds] = useState<string[]>([]);
   const [deleteTarget, setDeleteTarget] = useState<PickupRecord | null>(null);
   const [deleteReason, setDeleteReason] = useState('');
@@ -28,12 +33,21 @@ export function FaxPickupPage({ data, profile, reload }: { data: ArcData; profil
   const [pickedUpTarget, setPickedUpTarget] = useState<ArcCase | null>(null);
   const [pickedUpDate, setPickedUpDate] = useState(todayTaipei());
 
-  const weekday = taipeiWeekday();
-  const reminders = [
-    { label: '週一繳費', today: weekday === 1 },
-    { label: '週二傳真', today: weekday === 2 },
-    { label: '週四領件', today: weekday === 4 }
-  ];
+  async function runAction(action: () => Promise<void>) {
+    if (actionLock.current) return;
+    actionLock.current = true;
+    setBusy(true);
+    try {
+      if (!await flush()) {
+        pushToast({ type: 'warning', title: '尚有資料未儲存', message: '請修正欄位或按重試，再執行領件操作。' });
+        return;
+      }
+      await action();
+    } finally {
+      actionLock.current = false;
+      setBusy(false);
+    }
+  }
 
   function errorMessage(err: unknown, fallback: string) {
     if (err instanceof Error) return err.message;
@@ -53,14 +67,13 @@ export function FaxPickupPage({ data, profile, reload }: { data: ArcData; profil
   const pendingPlanCaseIds = useMemo(() => new Set(activePendingPlans.map((item) => item.case_id)), [activePendingPlans]);
 
   const readyCases = useMemo(() => data.cases
-    .filter((caseRow) => ['pending_pickup', 'not_received'].includes(caseRow.status))
+    .filter((caseRow) => !caseRow.deleted_at && ['pending_pickup', 'not_received'].includes(caseRow.status))
     .filter((caseRow) => !pendingPlanCaseIds.has(caseRow.id))
-    .filter((caseRow) => rowMatchesKeyword(keyword, [caseRow.employer_name, caseRow.worker_name, caseRow.group_no, caseRow.case_no, caseRow.receipt_no, caseRow.foreign_no_last5]))
+    .filter((caseRow) => rowMatchesKeyword(keyword, [caseRow.employer_name, caseRow.worker_name, caseRow.group_no, caseRow.case_no, draftFor(caseRow).receipt_no, draftFor(caseRow).foreign_no_last5]))
     .sort((a, b) =>
       String(a.payment_date ?? a.application_date).localeCompare(String(b.payment_date ?? b.application_date)) ||
-      String(a.receipt_no ?? '').localeCompare(String(b.receipt_no ?? ''), 'zh-Hant', { numeric: true }) ||
-      String(a.foreign_no_last5 ?? '').localeCompare(String(b.foreign_no_last5 ?? ''), 'zh-Hant', { numeric: true })
-    ), [data.cases, keyword, pendingPlanCaseIds]);
+      String(a.created_at ?? a.id).localeCompare(String(b.created_at ?? b.id))
+    ), [data.cases, keyword, pendingPlanCaseIds, drafts]);
 
   const plannedItems = useMemo(() => activePendingPlans
     .filter((item) => normalizePickupDateValue(item.expected_pickup_date) === normalizePickupDateValue(planDate))
@@ -77,36 +90,8 @@ export function FaxPickupPage({ data, profile, reload }: { data: ArcData; profil
     return Boolean(caseRow.old_card_checked ?? appItem?.requires_old_card ?? false);
   }
 
-  function draftFor(caseRow: ArcCase): FaxDraft {
-    return drafts[caseRow.id] ?? {
-      payment_date: caseRow.payment_date ?? caseRow.application_date ?? todayTaipei(),
-      receipt_no: '',
-      foreign_no_last5: '',
-      receipt_order: '',
-      copy_count: String(caseRow.copy_count ?? 1),
-      fax_date: caseRow.fax_date ?? todayTaipei(),
-      expected_pickup_date: caseRow.expected_pickup_date ?? planDate ?? nextWeekThursday(),
-      old_card_checked: Boolean(data.applicationItems.find((item) => item.id === caseRow.application_item_id)?.requires_old_card ?? false),
-      handler_last4: ''
-    };
-  }
-
-  function setDraft<K extends keyof FaxDraft>(caseId: string, key: K, value: FaxDraft[K]) {
-    const caseRow = data.cases.find((item) => item.id === caseId);
-    if (!caseRow) return;
-    setDrafts((current) => ({ ...current, [caseId]: { ...draftFor(caseRow), [key]: value } }));
-  }
-
   function normalizeLast4(value: string) {
     return value.trim().replace(/\D/g, '').slice(0, 4);
-  }
-
-  function normalizeCopyCount(value: unknown) {
-    const text = String(value ?? '').trim().replace(/,/g, '');
-    if (!/^\d+$/.test(text)) return '';
-    const count = Number(text);
-    if (!Number.isInteger(count) || count <= 0) return '';
-    return String(count);
   }
 
   function normalizePickupDateValue(value?: string | null) {
@@ -122,16 +107,6 @@ export function FaxPickupPage({ data, profile, reload }: { data: ArcData; profil
     return String(order);
   }
 
-  // V13.44：收據順序不再做任何重複限制。
-  // 仍保留數字格式清理與排序用途，但不阻擋同日相同序號。
-  function receiptOrderDuplicateMessage(_caseId: string, _expectedPickupDate: string, _receiptOrder: number | string) {
-    return '';
-  }
-
-  function validateReceiptOrder(_caseRow: ArcCase, _expectedPickupDate: string, _receiptOrder: number) {
-    return true;
-  }
-
   function changeReceiptOrder(caseRow: ArcCase, value: string) {
     const clean = value.trim().replace(/\D/g, '');
     setDraft(caseRow.id, 'receipt_order', clean);
@@ -144,100 +119,16 @@ export function FaxPickupPage({ data, profile, reload }: { data: ArcData; profil
     if (order) setDraft(caseRow.id, 'receipt_order', order);
   }
 
-  async function saveCopyCount(caseRow: ArcCase) {
-    const normalized = normalizeCopyCount(draftFor(caseRow).copy_count || '1');
-    if (!normalized) {
-      pushToast({ type: 'warning', title: '張數格式不正確，請輸入正整數。' });
-      setDraft(caseRow.id, 'copy_count', String(caseRow.copy_count ?? 1));
-      return null;
-    }
-    setDraft(caseRow.id, 'copy_count', normalized);
-    const count = Number(normalized);
-    if (count !== Number(caseRow.copy_count ?? 1)) await saveFaxOption(caseRow, { copyCount: count });
-    return count;
-  }
-
   function changeExpectedPickupDate(caseRow: ArcCase, value: string) {
     const nextDate = value || nextWeekThursday();
     setDraft(caseRow.id, 'expected_pickup_date', nextDate);
   }
 
-  function validatePlannedReceiptOrders(_plans: FaxPickupItem[]) {
-    return true;
-  }
-
-  async function saveFaxOption(caseRow: ArcCase, patch: { oldCardChecked?: boolean; handlerLast4?: string; paymentDate?: string; copyCount?: number }) {
-    try {
-      await updateCaseFaxOptions({ caseRow, actor: profile, ...patch });
-      await reload();
-    } catch (err) {
-      pushToast({ type: 'error', title: '欄位更新失敗', message: errorMessage(err, '請稍後再試') });
-    }
-  }
-
-  async function savePaymentDate(caseRow: ArcCase) {
-    const raw = draftFor(caseRow).payment_date;
-    const parsed = parseDateLoose(raw);
-    if (!parsed) {
-      pushToast({ type: 'warning', title: '收費日期格式不正確，請重新輸入。' });
-      setDraft(caseRow.id, 'payment_date', caseRow.payment_date ?? caseRow.application_date ?? todayTaipei());
-      return null;
-    }
-    setDraft(caseRow.id, 'payment_date', parsed);
-    return parsed;
-  }
-
   function validateDraftBasics(caseRow: ArcCase) {
     const draft = draftFor(caseRow);
-    const paymentDate = parseDateLoose(draft.payment_date);
-    if (!paymentDate) {
-      pushToast({ type: 'warning', title: '收費日期格式不正確，請重新輸入。' });
-      return null;
-    }
-    if (!draft.receipt_no.trim() || !draft.foreign_no_last5.trim() || !draft.receipt_order.trim()) {
-      pushToast({ type: 'warning', title: '請補齊資料', message: '收件編號、外字末五碼、收據順序都必填。' });
-      return null;
-    }
-    const copyText = normalizeCopyCount(draft.copy_count || '1');
-    if (!copyText) {
-      pushToast({ type: 'warning', title: '張數格式不正確，請輸入正整數。' });
-      return null;
-    }
-    const order = Number(draft.receipt_order);
-    if (!Number.isInteger(order) || order <= 0) {
-      pushToast({ type: 'warning', title: '收據順序格式錯誤' });
-      return null;
-    }
-    const expectedPickupDate = draft.expected_pickup_date || nextWeekThursday();
-    if (!validateReceiptOrder(caseRow, expectedPickupDate, order)) return null;
-    return { draft, paymentDate, order, copyCount: Number(copyText), expectedPickupDate };
-  }
-
-  async function addPlan(caseRow: ArcCase) {
-    const valid = validateDraftBasics(caseRow);
-    if (!valid) return;
-    const { draft, paymentDate, order, copyCount, expectedPickupDate } = valid;
-    try {
-      await addFaxPickupPlan({
-        caseRow,
-        receiptNo: draft.receipt_no.trim(),
-        foreignNoLast5: draft.foreign_no_last5.trim(),
-        receiptOrder: order,
-        faxDate: draft.fax_date || todayTaipei(),
-        expectedPickupDate,
-        data,
-        actor: profile,
-        oldCardChecked: draft.old_card_checked,
-        handlerLast4: draft.handler_last4,
-        paymentDate,
-        copyCount
-      });
-      pushToast({ type: 'success', title: '已加入預計領件區' });
-      setPlanDate(expectedPickupDate);
-      await reload();
-    } catch (err) {
-      pushToast({ type: 'error', title: '加入失敗', message: errorMessage(err, '請稍後再試') });
-    }
+    const draftError = faxDraftError(draft, true);
+    if (draftError) { pushToast({ type: 'warning', title: '請補齊資料', message: draftError }); return null; }
+    return { draft, paymentDate: parseDateLoose(draft.payment_date)!, order: Number(draft.receipt_order), copyCount: Number(draft.copy_count), expectedPickupDate: parseDateLoose(draft.expected_pickup_date)! };
   }
 
   function togglePlan(planId: string) {
@@ -249,40 +140,32 @@ export function FaxPickupPage({ data, profile, reload }: { data: ArcData; profil
   }
 
   async function addFilledDraftsToPlan() {
+    const eligible = readyCases.filter((row) => !faxDraftError(draftFor(row), true));
     let success = 0;
-    let skipped = 0;
-    for (const caseRow of readyCases) {
+    const failures: string[] = [];
+    const dates = new Set<string>();
+    for (const caseRow of eligible) {
       const draft = draftFor(caseRow);
-      const paymentDate = parseDateLoose(draft.payment_date);
-      const expectedPickupDate = normalizePickupDateValue(draft.expected_pickup_date || planDate || nextWeekThursday());
-      const orderText = normalizeReceiptOrderValue(draft.receipt_order);
-      const copyText = normalizeCopyCount(draft.copy_count || '1');
-      const requiredFilled = Boolean(draft.receipt_no.trim() && draft.foreign_no_last5.trim() && draft.receipt_order.trim());
-      if (!requiredFilled || !paymentDate || !orderText || !copyText) {
-        skipped += 1;
-        continue;
-      }
       try {
         await addFaxPickupPlan({
-          caseRow,
-          receiptNo: draft.receipt_no.trim(),
-          foreignNoLast5: draft.foreign_no_last5.trim(),
-          receiptOrder: Number(orderText),
-          faxDate: draft.fax_date || todayTaipei(),
-          expectedPickupDate,
-          data,
-          actor: profile,
-          oldCardChecked: draft.old_card_checked,
-          handlerLast4: draft.handler_last4,
-          paymentDate,
-          copyCount: Number(copyText)
+          caseRow, receiptNo: draft.receipt_no.trim(), foreignNoLast5: draft.foreign_no_last5.trim(),
+          receiptOrder: Number(draft.receipt_order), faxDate: parseDateLoose(draft.fax_date)!,
+          expectedPickupDate: parseDateLoose(draft.expected_pickup_date)!, data, actor: profile,
+          oldCardChecked: draft.old_card_checked, handlerLast4: draft.handler_last4,
+          paymentDate: parseDateLoose(draft.payment_date)!, copyCount: Number(draft.copy_count)
         });
+        dates.add(draft.expected_pickup_date);
+        forget(caseRow.id);
         success += 1;
-      } catch {
-        skipped += 1;
+      } catch (error) {
+        failures.push(`${caseRow.worker_name}：${errorMessage(error, '請重試')}`);
       }
     }
-    pushToast({ type: success ? 'success' : 'warning', title: '一鍵加入預計完成', message: `已成功加入 ${success} 筆，${skipped} 筆因資料未填完整未加入。` });
+    pushToast({ type: failures.length ? 'warning' : success ? 'success' : 'info', title: `已加入預計領件 ${success} 筆`, message: failures.length ? failures.join('；') : dates.size > 1 ? '已依各案件領件日加入，可切換日期查看。' : undefined });
+    if (success) {
+      setPlanDate([...dates][0]);
+      if (!failures.length) setActiveTab('planned');
+    }
     await reload();
   }
 
@@ -292,21 +175,8 @@ export function FaxPickupPage({ data, profile, reload }: { data: ArcData; profil
       await removeFaxPickupPlan({ plan: row.plan, caseRow: row.caseRow, actor: profile });
       pushToast({ type: 'success', title: '已移出預計領件區', message: '案件已回到移民署傳真領件。' });
       setSelectedPlanIds((current) => current.filter((id) => id !== row.plan.id));
-      setDrafts((current) => ({
-        ...current,
-        [row.caseRow.id]: {
-          payment_date: row.caseRow.payment_date ?? row.caseRow.application_date ?? todayTaipei(),
-          receipt_no: row.plan.receipt_no ?? row.caseRow.receipt_no ?? '',
-          foreign_no_last5: row.plan.foreign_no_last5 ?? row.caseRow.foreign_no_last5 ?? '',
-          receipt_order: '',
-          copy_count: String(row.plan.copy_count ?? row.caseRow.copy_count ?? 1),
-          fax_date: row.plan.fax_date ?? row.caseRow.fax_date ?? todayTaipei(),
-          expected_pickup_date: nextWeekThursday(),
-          old_card_checked: row.plan.old_card_checked ?? isOldCardChecked(row.caseRow),
-          handler_last4: row.plan.handler_last4 ?? row.caseRow.handler_last4 ?? ''
-        }
-      }));
-      setPlanDate(nextWeekThursday());
+      forget(row.caseRow.id);
+      setActiveTab('ready');
       await reload();
     } catch (err) {
       pushToast({ type: 'error', title: '移除失敗', message: errorMessage(err, '請稍後再試') });
@@ -316,11 +186,11 @@ export function FaxPickupPage({ data, profile, reload }: { data: ArcData; profil
   async function createRecordForPlanIds(planIds: string[]) {
     const selectedPlans = plannedItems.filter((item) => planIds.includes(item.id));
     const caseIds = selectedPlans.map((item) => item.case_id);
-    if (!validatePlannedReceiptOrders(selectedPlans)) return;
     try {
       const record = await createPickupRecord({ caseIds, pickupDate: planDate, data, actor: profile });
       pushToast({ type: 'success', title: '已建立傳真領件紀錄', message: record.record_no });
       setSelectedPlanIds([]);
+      setActiveTab('records');
       await reload();
     } catch (err) {
       pushToast({ type: 'error', title: '建立紀錄失敗', message: errorMessage(err, '請稍後再試') });
@@ -328,7 +198,6 @@ export function FaxPickupPage({ data, profile, reload }: { data: ArcData; profil
   }
 
   async function singlePickup(caseRow: ArcCase) {
-    const draft = draftFor(caseRow);
     const plan = data.faxPickupItems.find((item) => item.case_id === caseRow.id && item.status === 'pending');
     try {
       if (!plan) {
@@ -353,12 +222,16 @@ export function FaxPickupPage({ data, profile, reload }: { data: ArcData; profil
         await createPickupRecord({ caseIds: [caseRow.id], pickupDate, data, actor: profile });
         pushToast({ type: 'success', title: '單筆領件已建立' });
         setPlanDate(pickupDate);
+        forget(caseRow.id);
+        setActiveTab('records');
         await reload();
         return;
       }
       setPlanDate(plan.expected_pickup_date);
       await createPickupRecord({ caseIds: [caseRow.id], pickupDate: plan.expected_pickup_date, data, actor: profile });
       pushToast({ type: 'success', title: '單筆領件已建立' });
+      forget(caseRow.id);
+      setActiveTab('records');
       await reload();
     } catch (err) {
       pushToast({ type: 'error', title: '單筆領件失敗', message: errorMessage(err, '請稍後再試') });
@@ -385,6 +258,7 @@ export function FaxPickupPage({ data, profile, reload }: { data: ArcData; profil
     try {
       await markCasePickedUp({ caseRow: pickedUpTarget, pickupDate: parsedDate, data, actor: profile });
       pushToast({ type: 'success', title: '已領件完成', message: `${pickedUpTarget.employer_name}｜${pickedUpTarget.worker_name}` });
+      forget(pickedUpTarget.id);
       setPickedUpTarget(null);
       setPickedUpDate(todayTaipei());
       await reload();
@@ -443,7 +317,6 @@ export function FaxPickupPage({ data, profile, reload }: { data: ArcData; profil
       return null;
     }
     const plans = plannedItems.filter((item) => selectedPlanIds.includes(item.id));
-    if (!validatePlannedReceiptOrders(plans)) return null;
     return rows;
   }
 
@@ -550,22 +423,31 @@ export function FaxPickupPage({ data, profile, reload }: { data: ArcData; profil
     }
   }
 
-  const readyColumns = [
-    { key: 'no', title: '編號', render: (_row: ArcCase, index: number) => index + 1 },
-    { key: 'feeDate', title: '收費日期', render: (row: ArcCase) => <input className="mini-input date" value={draftFor(row).payment_date} onChange={(e) => setDraft(row.id, 'payment_date', e.target.value)} onBlur={() => savePaymentDate(row)} placeholder="YYYY-MM-DD" /> },
-    { key: 'receiptNo', title: '收件編號', render: (row: ArcCase) => <input className="mini-input" value={draftFor(row).receipt_no} onChange={(e) => setDraft(row.id, 'receipt_no', e.target.value)} /> },
-    { key: 'ic', title: 'IC 卡', render: (row: ArcCase) => data.applicationItems.find((item) => item.id === row.application_item_id)?.requires_ic_card ? 'V' : '' },
-    { key: 'count', title: '張數', render: (row: ArcCase) => <input className="mini-input number" inputMode="numeric" value={draftFor(row).copy_count} onChange={(e) => setDraft(row.id, 'copy_count', e.target.value.replace(/\D/g, ''))} onBlur={() => saveCopyCount(row)} /> },
-    { key: 'last4', title: '經手人後四碼', render: (row: ArcCase) => <input className="mini-input number short-code-input" inputMode="numeric" maxLength={4} value={draftFor(row).handler_last4} onChange={(e) => setDraft(row.id, 'handler_last4', normalizeLast4(e.target.value))} /> },
-    { key: 'foreign', title: '外字五碼', render: (row: ArcCase) => <input className="mini-input" value={draftFor(row).foreign_no_last5} onChange={(e) => setDraft(row.id, 'foreign_no_last5', e.target.value)} /> },
-    { key: 'old', title: '舊卡', render: (row: ArcCase) => <input type="checkbox" checked={draftFor(row).old_card_checked} onChange={(e) => setDraft(row.id, 'old_card_checked', e.target.checked)} /> },
-    { key: 'employer', title: '雇主', className: 'prominent-person-cell', render: (row: ArcCase) => row.employer_name },
-    { key: 'worker', title: '工人', className: 'prominent-person-cell', render: (row: ArcCase) => row.worker_name },
-    { key: 'handler', title: '承辦', render: (row: ArcCase) => row.handler_name },
-    { key: 'order', title: '收據順序', render: (row: ArcCase) => <input className="mini-input number" inputMode="numeric" value={draftFor(row).receipt_order} onChange={(e) => changeReceiptOrder(row, e.target.value)} onBlur={() => validateReceiptOrderOnBlur(row)} onKeyDown={(e) => { if (e.key === 'Enter') validateReceiptOrderOnBlur(row); }} /> },
-    { key: 'date', title: '領件日', render: (row: ArcCase) => <input type="date" className="mini-input date" value={draftFor(row).expected_pickup_date} onChange={(e) => changeExpectedPickupDate(row, e.target.value)} /> },
-    { key: 'action', title: '操作', render: (row: ArcCase) => <div className="action-stack horizontal compact-actions fax-row-actions"><button className="secondary-button mini" onClick={() => addPlan(row)}>加入預計</button><button className="primary-button mini" onClick={() => singlePickup(row)}>單筆領件</button><button className="secondary-button mini" onClick={() => openPickedUp(row)}>已領件</button></div> }
-  ];
+  const filledCount = readyCases.filter((row) => !faxDraftError(draftFor(row), true)).length;
+  const waitingForSave = Object.values(saveStates).some((state) => state.status === 'pending' || state.status === 'saving');
+
+  function rowStatus(row: ArcCase) {
+    const draft = draftFor(row);
+    const state = saveStates[row.id];
+    if (state?.status === 'error') return <button type="button" className="fax-save-error" title={state.message} onClick={() => void save(row.id)}>未儲存 · 重試</button>;
+    if (state?.status === 'saving' || state?.status === 'pending') return <span className="fax-entry-status">儲存中…</span>;
+    if (!faxDraftError(draft, true)) return <span className="fax-entry-status complete">已填妥</span>;
+    if (draft.receipt_no.trim() && draft.foreign_no_last5.trim().length !== 5) return <span className="fax-entry-status incomplete">待補外字</span>;
+    return <span className="fax-entry-status">待填寫</span>;
+  }
+
+  function changeDefaultDate(value: string) {
+    if (!value) return;
+    const previous = defaultPickupDate;
+    setDefaultPickupDate(value);
+    // Only untouched rows follow the new default. Existing numbers/dates never move silently.
+    for (const row of readyCases) {
+      const draft = draftFor(row);
+      if (!draft.receipt_no && !draft.foreign_no_last5 && !draft.receipt_order && !row.expected_pickup_date && draft.expected_pickup_date === previous && drafts[row.id]) {
+        setDraft(row.id, 'expected_pickup_date', value);
+      }
+    }
+  }
 
   const planRows = plannedItems.map((plan) => ({ plan, caseRow: data.cases.find((item) => item.id === plan.case_id)! })).filter((row) => row.caseRow);
   const planColumns = [
@@ -576,11 +458,11 @@ export function FaxPickupPage({ data, profile, reload }: { data: ArcData; profil
     { key: 'count', title: '張數', render: (row: { plan: FaxPickupItem; caseRow: ArcCase }) => row.plan.copy_count ?? row.caseRow.copy_count ?? 1 },
     { key: 'last4', title: '經手人後四碼', render: (row: { caseRow: ArcCase }) => row.caseRow.handler_last4 ?? '' },
     { key: 'old', title: '舊卡', render: (row: { caseRow: ArcCase }) => isOldCardChecked(row.caseRow) ? 'V' : '' },
-    { key: 'order', title: '收據順序', render: (row: { plan: FaxPickupItem }) => row.plan.receipt_order },
+    { key: 'order', title: '收據序號', render: (row: { plan: FaxPickupItem }) => row.plan.receipt_order },
     { key: 'employer', title: '雇主', className: 'prominent-person-cell', render: (row: { caseRow: ArcCase }) => row.caseRow.employer_name },
     { key: 'worker', title: '工人', className: 'prominent-person-cell', render: (row: { caseRow: ArcCase }) => row.caseRow.worker_name },
     { key: 'handler', title: '承辦', render: (row: { caseRow: ArcCase }) => row.caseRow.handler_name },
-    { key: 'action', title: '操作', render: (row: { plan: FaxPickupItem; caseRow: ArcCase }) => <button className="danger-link" onClick={() => removePlan(row)}>移除</button> }
+    { key: 'action', title: '操作', render: (row: { plan: FaxPickupItem; caseRow: ArcCase }) => <button className="danger-link" disabled={busy} onClick={() => void runAction(() => removePlan(row))}>移除</button> }
   ];
 
   function totalCopyCountForRecord(record: PickupRecord) {
@@ -604,26 +486,53 @@ export function FaxPickupPage({ data, profile, reload }: { data: ArcData; profil
 
   return (
     <div className="page-content fax-page">
-      <PageHeader title="傳真/領件" description="提醒事項、移民署傳真領件、預計領件區與傳真領件紀錄。" />
-      <section className="card">
-        <h2>提醒事項</h2>
-        <div className="reminder-row">
-          {reminders.map((item) => <div key={item.label} className={`reminder-card ${item.today ? 'today' : ''}`}><strong>{item.label}</strong>{item.today ? <span className="today-tag">今天</span> : null}</div>)}
-        </div>
-        <p className="payment-reminder-text">乾坤、灃禾繳費前請先與財務確認。</p>
-      </section>
-      <section className="card full-width-card fax-table-card">
-        <div className="fax-card-head">
-          <h2>移民署傳真領件</h2>
-          <strong className="red-reminder">收據順序請寫在領件單右上角!</strong>
-          <button type="button" className="secondary-button" onClick={addFilledDraftsToPlan}>已填入資訊的一鍵加入預計</button>
-        </div>
-        <div className="search-toolbar">
-          <SearchInput id="faxPickupSearch" value={keyword} onCommit={setKeyword} placeholder="雇主 / 工人 / 團號 / 收件編號 / 外字五碼搜尋" />
-        </div>
-        <DataTable columns={readyColumns} rows={readyCases} rowKey={(row) => row.id} emptyText="目前沒有待傳真/領件案件" />
-      </section>
-      <section className="card full-width-card">
+      <PageHeader title="傳真／領件" description="收件資料集中填寫，序號自動帶入。" />
+      <div className="tabs fax-work-tabs" role="tablist" aria-label="傳真領件流程">
+        {([['ready', '待填資料'], ['planned', '預計領件'], ['records', '領件紀錄']] as const).map(([key, label]) => <button key={key} role="tab" aria-selected={activeTab === key} className={activeTab === key ? 'active' : ''} disabled={busy} onClick={() => setActiveTab(key)}>{label}</button>)}
+      </div>
+      {activeTab === 'ready' ? <section className="card full-width-card fax-entry-card" aria-label="待填資料">
+        <fieldset disabled={busy}>
+          <div className="fax-entry-toolbar">
+            <SearchInput id="faxPickupSearch" value={keyword} onCommit={setKeyword} placeholder="搜尋雇主、工人、團號或收件編號" />
+            <label className="fax-default-date"><span>預設領件日</span><input aria-label="預設領件日" type="date" value={defaultPickupDate} onChange={(event) => changeDefaultDate(event.target.value)} /></label>
+            <button type="button" className="primary-button" disabled={!filledCount || waitingForSave || busy} onClick={() => void runAction(addFilledDraftsToPlan)}>{busy ? '處理中…' : `將已填妥 ${filledCount} 筆加入預計`}</button>
+          </div>
+          <div className="fax-auto-number-note"><strong>✓ 收件編號＋外字五碼填齊，自動帶入收據序號</strong><span>同一領件日接續編號，可手動調整</span></div>
+          <div className="table-wrap fax-entry-table-wrap">
+            <table className="data-table fax-entry-table">
+              <thead><tr>{['雇主／工人', '收件編號', '外字五碼', '收據序號', '張數', '領件日', '狀態', '操作'].map((label) => <th key={label}>{label}</th>)}</tr></thead>
+              <tbody>{readyCases.map((row) => {
+                const draft = draftFor(row);
+                const expanded = expandedIds.has(row.id);
+                const label = (field: string) => `${row.worker_name} ${field}`;
+                const savedError = saveStates[row.id]?.status === 'error' ? saveStates[row.id].message : '';
+                return <Fragment key={row.id}>
+                  <tr className={expanded ? 'fax-expanded-row' : ''}>
+                    <td><div className="fax-person"><span>{row.employer_name}</span><strong>{row.worker_name}</strong></div></td>
+                    <td><input aria-label={label('收件編號')} value={draft.receipt_no} placeholder="輸入收件編號" onChange={(event) => setDraft(row.id, 'receipt_no', event.target.value)} onBlur={() => void save(row.id)} /></td>
+                    <td><input aria-label={label('外字五碼')} value={draft.foreign_no_last5} placeholder="輸入 5 碼" maxLength={5} onChange={(event) => setDraft(row.id, 'foreign_no_last5', event.target.value.normalize('NFKC'))} onBlur={() => void save(row.id)} /></td>
+                    <td><input aria-label={label('收據序號')} className="fax-order-input" value={draft.receipt_order} inputMode="numeric" placeholder={draft.receipt_no.trim() && draft.foreign_no_last5.trim().length === 5 ? '編號中…' : '待填齊'} disabled={!draft.receipt_order && (!draft.receipt_no.trim() || draft.foreign_no_last5.trim().length !== 5)} onChange={(event) => changeReceiptOrder(row, event.target.value)} onBlur={() => { validateReceiptOrderOnBlur(row); void save(row.id); }} /></td>
+                    <td><div className="fax-quantity"><input aria-label={label('張數')} value={draft.copy_count} type="number" min="1" step="1" onChange={(event) => setDraft(row.id, 'copy_count', event.target.value)} onBlur={() => void save(row.id)} /><span>張</span></div></td>
+                    <td><input aria-label={label('領件日')} type="date" value={draft.expected_pickup_date} onChange={(event) => changeExpectedPickupDate(row, event.target.value)} onBlur={() => void save(row.id)} /></td>
+                    <td aria-live="polite">{rowStatus(row)}{savedError ? <small className="fax-row-error" role="alert">{savedError}</small> : null}</td>
+                    <td><button type="button" className="fax-more-button" aria-expanded={expanded} aria-controls={`fax-details-${row.id}`} aria-label={label('更多')} onClick={() => setExpandedIds((current) => { const next = new Set(current); if (next.has(row.id)) next.delete(row.id); else next.add(row.id); return next; })}>更多 {expanded ? '▴' : '▾'}</button></td>
+                  </tr>
+                  {expanded ? <tr className="fax-details-row"><td colSpan={8}><div className="fax-details" id={`fax-details-${row.id}`}>
+                    <label><span>收費日期</span><input aria-label={label('收費日期')} type="date" value={draft.payment_date} onChange={(event) => setDraft(row.id, 'payment_date', event.target.value)} onBlur={() => void save(row.id)} /></label>
+                    <div className="fax-card-checks"><label>IC 卡<input aria-label={label('IC 卡')} type="checkbox" checked={Boolean(data.applicationItems.find((item) => item.id === row.application_item_id)?.requires_ic_card)} disabled /></label><label>舊卡<input aria-label={label('舊卡')} type="checkbox" checked={draft.old_card_checked} onChange={(event) => setDraft(row.id, 'old_card_checked', event.target.checked)} /></label></div>
+                    <label><span>經手人後四碼</span><input aria-label={label('經手人後四碼')} className="fax-last4" inputMode="numeric" maxLength={4} value={draft.handler_last4} onChange={(event) => setDraft(row.id, 'handler_last4', normalizeLast4(event.target.value))} onBlur={() => void save(row.id)} /></label>
+                    <div className="fax-handler"><span>送件承辦</span><strong>{row.handler_name}</strong></div>
+                    <div className="fax-detail-actions"><button type="button" className="secondary-button" disabled={!positiveIntegerText(draft.receipt_order) || busy} onClick={() => void runAction(() => singlePickup(row))}>單筆領件</button><button type="button" className="secondary-button" onClick={() => openPickedUp(row)}>標記已領件</button></div>
+                  </div></td></tr> : null}
+                </Fragment>;
+              })}</tbody>
+            </table>
+            {!readyCases.length ? <p className="fax-empty">目前沒有符合條件的待填案件</p> : null}
+          </div>
+          <div className="fax-entry-footer"><span>{keyword ? '僅加入目前搜尋結果中已填妥的案件。' : '填妥後按 Tab，可繼續下一欄；資料會自動儲存。'}</span><strong>收據序號請寫在領件單右上角</strong></div>
+        </fieldset>
+      </section> : null}
+      {activeTab === 'planned' ? <section className="card full-width-card" aria-label="預計領件">
         <div className="toolbar-row align-end">
           <h2>預計領件區</h2>
           <label className="inline-field"><span>領件日</span><input type="date" value={planDate} onChange={(e) => { setPlanDate(e.target.value); setSelectedPlanIds([]); }} /></label>
@@ -633,11 +542,11 @@ export function FaxPickupPage({ data, profile, reload }: { data: ArcData; profil
           <button className="secondary-button" onClick={printFaxOnly}>列印傳真領件單</button>
           <button className="secondary-button" onClick={printSignOnly}>列印簽收單</button>
           <button className="secondary-button" onClick={printBoth}>列印傳真+簽收</button>
-          <button className="primary-button" onClick={() => createRecordForPlanIds(selectedPlanIds)}>建立領件紀錄</button>
+          <button className="primary-button" disabled={busy || !selectedPlanIds.length} onClick={() => void runAction(() => createRecordForPlanIds(selectedPlanIds))}>建立領件紀錄</button>
         </div>
         <DataTable columns={planColumns} rows={planRows} rowKey={(row) => row.plan.id} emptyText="此領件日沒有預計領件資料" />
-      </section>
-      <section className="card full-width-card">
+      </section> : null}
+      {activeTab === 'records' ? <section className="card full-width-card" aria-label="領件紀錄">
         <h2>傳真領件紀錄</h2>
         <DataTable columns={recordColumns} rows={activePickupRecords} rowKey={(row) => row.id} emptyText="目前沒有傳真領件紀錄" />
         {activePickupRecords.slice(0, 5).map((record) => {
@@ -649,13 +558,13 @@ export function FaxPickupPage({ data, profile, reload }: { data: ArcData; profil
                 <div className="record-detail-row" key={entry.recordItem.id}>
                   <span>{entry.caseRow.employer_name}｜{entry.caseRow.worker_name}｜張數 {entry.caseRow.copy_count ?? 1}｜{entry.caseRow.handler_name}</span>
                   <CaseStatusBadge status={entry.caseRow.status} />
-                  {entry.recordItem.status !== 'not_received' ? <button className="danger-link" onClick={() => markNotReceived(entry)}>本次未領到</button> : null}
+                  {entry.recordItem.status !== 'not_received' ? <button className="danger-link" disabled={busy} onClick={() => void runAction(() => markNotReceived(entry))}>本次未領到</button> : null}
                 </div>
               ))}
             </details>
           );
         })}
-      </section>
+      </section> : null}
       {pickedUpTarget ? (
         <Modal title="確認已領件" onClose={() => setPickedUpTarget(null)}>
           <p>請輸入實際領件日，完成後案件會自移民署傳真領件與預計領件區移除，並保留於案件查詢。</p>
@@ -664,16 +573,17 @@ export function FaxPickupPage({ data, profile, reload }: { data: ArcData; profil
             <span>團號：{pickedUpTarget.group_no ?? ''}</span>
           </div>
           <label><span>領件日</span><input value={pickedUpDate} onChange={(e) => setPickedUpDate(e.target.value)} onBlur={() => setPickedUpDate((current) => parseDateLoose(current) ?? current)} placeholder="YYYY-MM-DD" /></label>
-          <div className="form-actions"><button className="primary-button" onClick={confirmPickedUp}>確認已領件</button></div>
+          <div className="form-actions"><button className="primary-button" disabled={busy} onClick={() => void runAction(confirmPickedUp)}>確認已領件</button></div>
         </Modal>
       ) : null}
       {deleteTarget ? (
         <Modal title="刪除傳真領件紀錄" onClose={() => setDeleteTarget(null)}>
           <p>確定要刪除此筆傳真領件紀錄嗎？刪除後不可復原。</p>
           <label><span>刪除原因</span><textarea value={deleteReason} onChange={(e) => setDeleteReason(e.target.value)} /></label>
-          <div className="form-actions"><button className="danger-button" onClick={confirmDeleteRecord}>確認刪除</button></div>
+          <div className="form-actions"><button className="danger-button" disabled={busy} onClick={() => void runAction(confirmDeleteRecord)}>確認刪除</button></div>
         </Modal>
       ) : null}
     </div>
   );
 }
+
