@@ -37,15 +37,18 @@ w.mock=async(name:string,args:any[])=>{
   const p=args[0];w.fixture.faxPickupItems.find((r:any)=>r.id===p.plan.id).deleted_at='now';const row=w.fixture.cases.find((r:any)=>r.id===p.caseRow.id);Object.assign(row,{pickup_status:null,receipt_no:null,foreign_no_last5:null,receipt_order:null});w.persist();return;
  }
  if(name==='createPickupRecord'){
-  const p=args[0];const record={id:`r${w.fixture.pickupRecords.length}`,record_no:'TEST-001',pickup_date:p.pickupDate,case_count:p.caseIds.length,created_by_name:'魏宇均',created_at:'2026-12-02',total_copy_count:p.caseIds.length};
+  if(w.failCreate)throw new Error('測試建立紀錄失敗');
+  if(w.holdCreate)await new Promise(resolve=>w.releaseCreate=resolve);
+  const p=args[0];const record={id:`r${w.fixture.pickupRecords.length}`,record_no:'TEST-001',pickup_date:p.pickupDate,case_count:p.caseIds.length,created_by_name:'魏宇均',created_at:'2026-12-02',total_copy_count:p.caseIds.reduce((sum:number,id:string)=>sum+Number(w.fixture.cases.find((r:any)=>r.id===id).copy_count||1),0)};
   w.fixture.pickupRecords.push(record);for(const id of p.caseIds){const row=w.fixture.cases.find((r:any)=>r.id===id);row.status='completed';row.pickup_status='picked_up';w.fixture.faxPickupItems.filter((r:any)=>r.case_id===id).forEach((r:any)=>r.status='picked_up');w.fixture.pickupRecordItems.push({id:`ri${id}`,record_id:record.id,case_id:id,status:'picked_up',snapshot:{...row}});}w.persist();return record;
  }
  if(name==='markCasePickedUp'){const row=w.fixture.cases.find((r:any)=>r.id===args[0].caseRow.id);row.status='completed';row.pickup_status='picked_up';w.persist();return;}
  return [];
 };
 function Fixture(){
- const [data,setData]=useState({...w.fixture});const [key,setKey]=useState(0);
+ const [data,setData]=useState({...w.fixture});const [key,setKey]=useState(0);const [role,setRole]=useState('admin');w.setRole=setRole;
  w.reload=async()=>setData(Object.fromEntries(Object.entries(w.fixture).map(([key,value])=>[key,Array.isArray(value)?[...value]:value])));w.remount=()=>setKey((n:number)=>n+1);
- return <ToastProvider><main style={{padding:24}}><FaxPickupPage key={key} data={data as any} profile={profile as any} reload={w.reload}/></main></ToastProvider>;
+ return <ToastProvider><main style={{padding:24}}><FaxPickupPage key={key} data={data as any} profile={{...profile,role} as any} reload={w.reload}/></main></ToastProvider>;
 }
 createRoot(document.getElementById('root')!).render(<Fixture/>);
+

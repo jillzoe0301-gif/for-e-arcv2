@@ -6,7 +6,7 @@ import { Modal } from '../components/Modal';
 import { PageHeader } from '../components/PageHeader';
 import { SearchInput } from '../components/SearchInput';
 import { PickupRecordHistory } from '../components/PickupRecordHistory';
-import { pickupHistoryEntries } from '../utils/pickupHistory';
+import { pickupHistoryEntries, pickupSignatureEntries } from '../utils/pickupHistory';
 import { useToast } from '../context/ToastContext';
 import type { ArcCase, ArcData, FaxPickupItem, PickupRecord, PickupRecordItem, Profile } from '../types';
 import { formatDate, nextWeekThursday, parseDateLoose, todayTaipei } from '../utils/date';
@@ -28,6 +28,7 @@ export function FaxPickupPage({ data, profile, reload }: { data: ArcData; profil
   const [expandedIds, setExpandedIds] = useState<Set<string>>(new Set());
   const [busy, setBusy] = useState(false);
   const actionLock = useRef(false);
+  const [selectedReadyIds, setSelectedReadyIds] = useState<string[]>([]);
   const [selectedPlanIds, setSelectedPlanIds] = useState<string[]>([]);
   const [deleteTarget, setDeleteTarget] = useState<PickupRecord | null>(null);
   const [deleteReason, setDeleteReason] = useState('');
@@ -198,44 +199,41 @@ export function FaxPickupPage({ data, profile, reload }: { data: ArcData; profil
     }
   }
 
-  async function singlePickup(caseRow: ArcCase) {
-    const plan = data.faxPickupItems.find((item) => item.case_id === caseRow.id && item.status === 'pending');
+  async function pickupReadyCases(rows: ArcCase[]) {
+    if (!canCompletePickup(profile?.role) || !rows.length) return;
+    // Validate the whole selection before creating any plans or a batch.
+    const entries = rows.map((caseRow) => ({ caseRow, valid: validateDraftBasics(caseRow) }));
+    if (entries.some((entry) => !entry.valid)) return;
+    const dates = new Set(entries.map((entry) => entry.valid!.expectedPickupDate));
+    if (dates.size !== 1) {
+      pushToast({ type: 'warning', title: '請選擇同一領件日的案件', message: '不同領件日請分批建立紀錄。' });
+      return;
+    }
+    const pickupDate = entries[0].valid!.expectedPickupDate;
+    let prepared = 0;
     try {
-      if (!plan) {
-        const valid = validateDraftBasics(caseRow);
-        if (!valid) return;
-        const { draft, paymentDate, order, copyCount, expectedPickupDate } = valid;
+      for (const { caseRow, valid } of entries) {
+        const { draft, paymentDate, order, copyCount, expectedPickupDate } = valid!;
         await addFaxPickupPlan({
-          caseRow,
-          receiptNo: draft.receipt_no.trim(),
-          foreignNoLast5: draft.foreign_no_last5.trim(),
-          receiptOrder: order,
-          faxDate: draft.fax_date || todayTaipei(),
-          expectedPickupDate,
-          data,
-          actor: profile,
-          oldCardChecked: draft.old_card_checked,
-          handlerLast4: draft.handler_last4,
-          paymentDate,
-          copyCount
+          caseRow, receiptNo: draft.receipt_no.trim(), foreignNoLast5: draft.foreign_no_last5.trim(),
+          receiptOrder: order, faxDate: draft.fax_date, expectedPickupDate, data, actor: profile,
+          oldCardChecked: draft.old_card_checked, handlerLast4: draft.handler_last4, paymentDate, copyCount
         });
-        const pickupDate = expectedPickupDate;
-        await createPickupRecord({ caseIds: [caseRow.id], pickupDate, data, actor: profile });
-        pushToast({ type: 'success', title: '單筆領件已建立' });
-        setPlanDate(pickupDate);
+        prepared += 1;
         forget(caseRow.id);
-        setActiveTab('records');
-        await reload();
-        return;
       }
-      setPlanDate(plan.expected_pickup_date);
-      await createPickupRecord({ caseIds: [caseRow.id], pickupDate: plan.expected_pickup_date, data, actor: profile });
-      pushToast({ type: 'success', title: '單筆領件已建立' });
-      forget(caseRow.id);
+      // One record call for the entire selection, using the freshly saved plans.
+      const record = await createPickupRecord({ caseIds: rows.map((row) => row.id), pickupDate, data, actor: profile });
+      pushToast({ type: 'success', title: rows.length === 1 ? '單筆領件已建立' : `已將 ${rows.length} 筆建立為同一批`, message: record.record_no });
+      setSelectedReadyIds([]);
+      setPlanDate(pickupDate);
       setActiveTab('records');
       await reload();
     } catch (err) {
-      pushToast({ type: 'error', title: '單筆領件失敗', message: errorMessage(err, '請稍後再試') });
+      pushToast({ type: 'error', title: '領件操作未完成', message: `${errorMessage(err, '請稍後再試')}。${prepared ? '已加入預計的案件會保留；請至預計領件核對後，勾選同一天案件建立同一批。' : '請核對資料後重試。'}` });
+      setSelectedReadyIds([]);
+      setPlanDate(pickupDate);
+      await reload();
     }
   }
 
@@ -402,19 +400,42 @@ export function FaxPickupPage({ data, profile, reload }: { data: ArcData; profil
   }
 
   function printRecordSignature(record: PickupRecord) {
-    const rows = rowsForPickupRecord(record);
+    printRecordSignatures([record]);
+  }
+
+  function printRecordSignatures(records: PickupRecord[]) {
+    const selected = records.filter((record) => !record.deleted_at);
+    if (!selected.length || new Set(selected.map((record) => record.pickup_date)).size !== 1) {
+      pushToast({ type: 'warning', title: '請選擇同一天的領件批次' });
+      return;
+    }
+    const rows: SignaturePrintRow[] = pickupSignatureEntries(data, selected).map((entry) => {
+      // Historical snapshots remain printable even when the current case is unavailable.
+      const caseRow = { ...entry.caseRow, ...entry.display, id: entry.recordItem.case_id } as ArcCase;
+      return { caseRow, appItem: data.applicationItems.find((item) => item.id === caseRow.application_item_id) };
+    });
     if (!rows.length) {
       pushToast({ type: 'warning', title: '此筆領件紀錄沒有可列印明細' });
       return;
     }
     try {
-      printSignatureSheet(rows, record.pickup_date);
+      printSignatureSheet(rows, selected[0].pickup_date);
     } catch (err) {
       pushToast({ type: 'error', title: '列印失敗', message: errorMessage(err, '請確認張數後再試') });
     }
   }
 
-  const filledCount = readyCases.filter((row) => !faxDraftError(draftFor(row), true)).length;
+  const filledCases = readyCases.filter((row) => !faxDraftError(draftFor(row), true));
+  const filledCount = filledCases.length;
+  const selectedReadyCases = readyCases.filter((row) => selectedReadyIds.includes(row.id));
+  const selectedDates = new Set(selectedReadyCases.map((row) => parseDateLoose(draftFor(row).expected_pickup_date)));
+  const selectedInvalid = selectedReadyCases.some((row) => Boolean(faxDraftError(draftFor(row), true)));
+  const selectedCopies = selectedReadyCases.reduce((sum, row) => sum + (Number(draftFor(row).copy_count) || 0), 0);
+  const allFilledSelected = filledCount > 0 && filledCases.every((row) => selectedReadyIds.includes(row.id));
+  function changeKeyword(value: string) { setKeyword(value); setSelectedReadyIds([]); }
+  function toggleReady(id: string) {
+    setSelectedReadyIds((current) => current.includes(id) ? current.filter((item) => item !== id) : [...current, id]);
+  }
   const waitingForSave = Object.values(saveStates).some((state) => state.status === 'pending' || state.status === 'saving');
 
   function rowStatus(row: ArcCase) {
@@ -471,11 +492,18 @@ export function FaxPickupPage({ data, profile, reload }: { data: ArcData; profil
       {activeTab === 'ready' ? <section className="card full-width-card fax-entry-card" aria-label="待填資料">
         <fieldset disabled={busy}>
           <div className="fax-entry-toolbar">
-            <SearchInput id="faxPickupSearch" value={keyword} onCommit={setKeyword} placeholder="搜尋雇主、工人、團號或收件編號" />
+            <SearchInput id="faxPickupSearch" value={keyword} onCommit={changeKeyword} placeholder="搜尋雇主、工人、團號或收件編號" />
             <label className="fax-default-date"><span>預設領件日</span><input aria-label="預設領件日" type="date" value={defaultPickupDate} onChange={(event) => changeDefaultDate(event.target.value)} /></label>
             <button type="button" className="primary-button" disabled={!filledCount || waitingForSave || busy} onClick={() => void runAction(addFilledDraftsToPlan)}>{busy ? '處理中…' : `將已填妥 ${filledCount} 筆加入預計`}</button>
           </div>
           <div className="fax-auto-number-note"><strong>✓ 收件編號＋外字五碼填齊，自動帶入收據序號</strong><span>依當天件數接續編號，略過已用序號；更改領件日會重新編號</span></div>
+          {canCompletePickup(profile?.role) ? <div className="fax-bulk-toolbar" aria-label="多筆領件">
+            <label className="fax-check-label"><input type="checkbox" aria-label="全選目前已填妥案件" disabled={!filledCount} checked={allFilledSelected} ref={(node) => { if (node) node.indeterminate = selectedReadyCases.length > 0 && !allFilledSelected; }} onChange={(event) => setSelectedReadyIds(event.target.checked ? filledCases.map((row) => row.id) : [])} />全選已填妥</label>
+            <span aria-live="polite">已選 {selectedReadyCases.length} 件 · {selectedCopies} 張</span>
+            {selectedReadyCases.length ? <button type="button" className="ghost-button" onClick={() => setSelectedReadyIds([])}>取消勾選</button> : null}
+            <button type="button" className="primary-button" disabled={!selectedReadyCases.length || selectedInvalid || selectedDates.size !== 1 || waitingForSave || busy} onClick={() => void runAction(() => pickupReadyCases(selectedReadyCases))}>勾選領件（{selectedReadyCases.length} 筆同一批）</button>
+            <small>{selectedInvalid ? '請先補齊勾選案件的資料。' : selectedDates.size > 1 ? '領件日不同，請調整為同一天或分批勾選。' : selectedReadyCases.length ? `領件日 ${formatDate([...selectedDates][0])}，建立一筆批次紀錄。` : '填妥資料後勾選，同一天可多筆一起領件。'}</small>
+          </div> : null}
           <div className="table-wrap fax-entry-table-wrap">
             <table className="data-table fax-entry-table">
               <thead><tr>{['雇主／工人', '收件編號', '外字五碼', '收據序號', '張數', '領件日', '狀態', '操作'].map((label) => <th key={label}>{label}</th>)}</tr></thead>
@@ -485,8 +513,8 @@ export function FaxPickupPage({ data, profile, reload }: { data: ArcData; profil
                 const label = (field: string) => `${row.worker_name} ${field}`;
                 const savedError = saveStates[row.id]?.status === 'error' ? saveStates[row.id].message : '';
                 return <Fragment key={row.id}>
-                  <tr className={expanded ? 'fax-expanded-row' : ''}>
-                    <td><div className="fax-person"><span>{row.employer_name}</span><strong>{row.worker_name}</strong></div></td>
+                  <tr className={expanded || selectedReadyIds.includes(row.id) ? 'fax-expanded-row' : ''}>
+                    <td><div className="fax-person-select">{canCompletePickup(profile?.role) ? <input type="checkbox" aria-label={label('選取領件')} checked={selectedReadyIds.includes(row.id)} disabled={!selectedReadyIds.includes(row.id) && Boolean(faxDraftError(draft, true))} onChange={() => toggleReady(row.id)} /> : null}<div className="fax-person"><span>{row.employer_name}</span><strong>{row.worker_name}</strong></div></div></td>
                     <td><input aria-label={label('收件編號')} value={draft.receipt_no} placeholder="輸入收件編號" onChange={(event) => setDraft(row.id, 'receipt_no', event.target.value)} onBlur={() => void save(row.id)} /></td>
                     <td><input aria-label={label('外字五碼')} value={draft.foreign_no_last5} placeholder="輸入 5 碼" maxLength={5} onChange={(event) => setDraft(row.id, 'foreign_no_last5', event.target.value.normalize('NFKC'))} onBlur={() => void save(row.id)} /></td>
                     <td><input aria-label={label('收據序號')} className="fax-order-input" value={draft.receipt_order} inputMode="numeric" placeholder={draft.receipt_no.trim() && draft.foreign_no_last5.trim().length === 5 ? '編號中…' : '待填齊'} disabled={!draft.receipt_order && (!draft.receipt_no.trim() || draft.foreign_no_last5.trim().length !== 5)} onChange={(event) => changeReceiptOrder(row, event.target.value)} onBlur={() => { validateReceiptOrderOnBlur(row); void save(row.id); }} /></td>
@@ -500,7 +528,7 @@ export function FaxPickupPage({ data, profile, reload }: { data: ArcData; profil
                     <div className="fax-card-checks"><label>IC 卡<input aria-label={label('IC 卡')} type="checkbox" checked={Boolean(data.applicationItems.find((item) => item.id === row.application_item_id)?.requires_ic_card)} disabled /></label><label>舊卡<input aria-label={label('舊卡')} type="checkbox" checked={draft.old_card_checked} onChange={(event) => setDraft(row.id, 'old_card_checked', event.target.checked)} /></label></div>
                     <label><span>經手人後四碼</span><input aria-label={label('經手人後四碼')} className="fax-last4" inputMode="numeric" maxLength={4} value={draft.handler_last4} onChange={(event) => setDraft(row.id, 'handler_last4', normalizeLast4(event.target.value))} onBlur={() => void save(row.id)} /></label>
                     <div className="fax-handler"><span>送件承辦</span><strong>{row.handler_name}</strong></div>
-                    <div className="fax-detail-actions"><button type="button" className="secondary-button" disabled={!positiveIntegerText(draft.receipt_order) || busy} onClick={() => void runAction(() => singlePickup(row))}>單筆領件</button><button type="button" className="secondary-button" onClick={() => openPickedUp(row)}>標記已領件</button></div>
+                    <div className="fax-detail-actions"><button type="button" className="secondary-button" disabled={!canCompletePickup(profile?.role) || !positiveIntegerText(draft.receipt_order) || busy} onClick={() => void runAction(() => pickupReadyCases([row]))}>單筆領件</button><button type="button" className="secondary-button" onClick={() => openPickedUp(row)}>標記已領件</button></div>
                   </div></td></tr> : null}
                 </Fragment>;
               })}</tbody>
@@ -525,7 +553,7 @@ export function FaxPickupPage({ data, profile, reload }: { data: ArcData; profil
         <DataTable columns={planColumns} rows={planRows} rowKey={(row) => row.plan.id} emptyText="此領件日沒有預計領件資料" />
       </section> : null}
       {activeTab === 'records' ? <PickupRecordHistory data={data} profile={profile} busy={busy}
-        onPrintFax={printRecordFax} onPrintSignature={printRecordSignature} onDelete={setDeleteTarget}
+        onPrintFax={printRecordFax} onPrintSignature={printRecordSignature} onPrintSignatures={printRecordSignatures} onDelete={setDeleteTarget}
         onNotReceived={(entry) => void runAction(() => markNotReceived(entry))} /> : null}
       {pickedUpTarget ? (
         <Modal title="確認已領件" onClose={() => setPickedUpTarget(null)}>
@@ -548,4 +576,5 @@ export function FaxPickupPage({ data, profile, reload }: { data: ArcData; profil
     </div>
   );
 }
+
 

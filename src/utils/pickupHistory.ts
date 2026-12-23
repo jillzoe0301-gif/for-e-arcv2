@@ -17,3 +17,15 @@ export function historyCopyCount(entry: PickupHistoryEntry) {
   const count = Number(entry.display.copy_count ?? 1);
   return Number.isInteger(count) && count > 0 ? count : 1;
 }
+
+/** Combine the selected day's batches; a repeated case uses its newest snapshot. */
+export function pickupSignatureEntries(data: ArcData, records: PickupRecord[]): PickupHistoryEntry[] {
+  const unique = new Map<string, PickupHistoryEntry>();
+  for (const record of [...records].sort((a, b) => b.created_at.localeCompare(a.created_at) || b.record_no.localeCompare(a.record_no))) {
+    for (const entry of pickupHistoryEntries(data, record)) {
+      if (!unique.has(entry.recordItem.case_id)) unique.set(entry.recordItem.case_id, entry);
+    }
+  }
+  return [...unique.values()].sort((a, b) => (a.display.receipt_order ?? Number.MAX_SAFE_INTEGER) - (b.display.receipt_order ?? Number.MAX_SAFE_INTEGER) || a.recordItem.case_id.localeCompare(b.recordItem.case_id));
+}
+

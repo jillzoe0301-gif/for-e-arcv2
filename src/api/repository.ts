@@ -1475,28 +1475,30 @@ export async function createPickupRecord(params: {
   data: ArcData;
   actor: Profile | null;
 }) {
-  const { caseIds, pickupDate, data, actor } = params;
+  const { pickupDate, data, actor } = params;
+  const caseIds = [...new Set(params.caseIds)];
   if (!caseIds.length) throw new Error('請先選擇要領件的案件。');
-  let selectedPlans = data.faxPickupItems.filter((item) => caseIds.includes(item.case_id) && item.status === 'pending' && !item.deleted_at);
-  if (!selectedPlans.length) {
-    const { data: freshPlans, error: freshError } = await supabase
-      .from('fax_pickup_items')
-      .select('*')
-      .in('case_id', caseIds)
-      .eq('status', 'pending')
-      .is('deleted_at', null);
-    if (freshError) throw freshError;
-    selectedPlans = (freshPlans ?? []) as FaxPickupItem[];
+  // Always read all plans: ready-page batches may have just saved some or all of them.
+  const { data: freshPlans, error: freshError } = await supabase
+    .from('fax_pickup_items')
+    .select('*')
+    .in('case_id', caseIds)
+    .eq('status', 'pending')
+    .is('deleted_at', null);
+  if (freshError) throw freshError;
+  const selectedPlans = (freshPlans ?? []) as FaxPickupItem[];
+  if (selectedPlans.length !== caseIds.length || new Set(selectedPlans.map((plan) => plan.case_id)).size !== caseIds.length) {
+    throw new Error('部分案件的預計領件資料已變更，請重新整理後核對。');
   }
-  if (!selectedPlans.length) throw new Error('找不到預計領件資料。');
-  const { data: recordNo, error: rpcError } = await supabase.rpc('next_pickup_record_no', { p_pickup_date: pickupDate });
-  if (rpcError) throw rpcError;
+  if (selectedPlans.some((plan) => plan.expected_pickup_date !== pickupDate)) throw new Error('同一批案件必須為相同領件日。');
   const totalCopyCount = selectedPlans.reduce((sum, plan) => {
     const caseRow = data.cases.find((item) => item.id === plan.case_id);
     const count = Number(plan.copy_count ?? caseRow?.copy_count ?? 1);
     if (!Number.isInteger(count) || count <= 0) throw new Error('張數格式不正確，請確認後再領件。');
     return sum + count;
   }, 0);
+  const { data: recordNo, error: rpcError } = await supabase.rpc('next_pickup_record_no', { p_pickup_date: pickupDate });
+  if (rpcError) throw rpcError;
   const recordPayload = {
     record_no: recordNo,
     pickup_date: pickupDate,
@@ -2167,5 +2169,6 @@ export async function createStampBatch(
   });
   return normalized as StampBatch;
 }
+
 
 
