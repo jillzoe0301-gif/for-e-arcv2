@@ -3,7 +3,7 @@ import { addFaxPickupPlan, createPickupRecord, deletePickupRecord, markCasePicke
 import {GroupPickup} from '../components/GroupPickup';
 import { ReceiptPdfImport } from '../components/ReceiptPdfImport';
 import { Modal } from '../components/Modal';
-import { PageHeader } from '../components/PageHeader';
+import { WorkflowHelp } from '../components/WorkflowHelp';
 import { SearchInput } from '../components/SearchInput';
 import { PickupRecordHistory } from '../components/PickupRecordHistory';
 import { FaxHandlerFilter, faxHandlerName } from '../components/FaxHandlerFilter';
@@ -513,20 +513,31 @@ export function FaxPickupPage({ data, profile, reload }: { data: ArcData; profil
 
 
   return (
-    <div className="page-content fax-page">
-      <PageHeader title="傳真／領件" description="收件資料集中填寫，序號自動帶入。" />
-      {canCompletePickup(profile?.role)&&<GroupPickup key={`${activeTab}:${handlerFilter}:${keyword}`} cases={groupPickupCases} busy={busy} run={runAction} completed={async ids=>{
-        ids.forEach(forget);
-        pushToast({type:'success',title:'整團領件已登記',message:ids.length+' 人已領件'});
-        await reload();
-      }}/>}
-      <ReceiptPdfImport data={data} mode="fax" disabled={busy || !canCompletePickup(profile?.role)} beforeImport={() => flush()} onImported={async ids => {
-        ids.forEach(forget); setKeyword(''); setHandlerFilter(''); setActiveTab('ready'); await reload();
-        pushToast({ type: 'success', title: `已帶入 ${ids.length} 筆收據資料` });
-      }} />
-      <div className="tabs fax-work-tabs" role="tablist" aria-label="傳真領件流程">
-        {([['ready', '待填資料'], ['planned', '預計領件'], ['records', '領件紀錄']] as const).map(([key, label]) => <button key={key} role="tab" aria-selected={activeTab === key} className={activeTab === key ? 'active' : ''} disabled={busy} onClick={() => setActiveTab(key)}>{label}</button>)}
-      </div>
+    <div className="page-content fax-page compact-work-page">
+      <header className="compact-page-header">
+        <h1>傳真／領件</h1>
+        <div className="tabs fax-work-tabs" role="tablist" aria-label="傳真領件流程">
+          {([['ready', '待填資料'], ['planned', '預計領件'], ['records', '領件紀錄']] as const).map(([key, label]) => <button key={key} role="tab" aria-selected={activeTab === key} className={activeTab === key ? 'active' : ''} disabled={busy} onClick={() => setActiveTab(key)}>{label}</button>)}
+        </div>
+        <div className="compact-page-actions">
+          {canCompletePickup(profile?.role) && <GroupPickup key={`${activeTab}:${handlerFilter}:${keyword}`} cases={groupPickupCases} busy={busy} run={runAction} completed={async ids => {
+            ids.forEach(forget);
+            pushToast({ type: 'success', title: '整團領件已登記', message: ids.length + ' 人已領件' });
+            await reload();
+          }} />}
+          <ReceiptPdfImport compact data={data} mode="fax" disabled={busy || !canCompletePickup(profile?.role)} beforeImport={() => flush()} onImported={async ids => {
+            ids.forEach(forget); setKeyword(''); setHandlerFilter(''); setActiveTab('ready'); await reload();
+            pushToast({ type: 'success', title: `已帶入 ${ids.length} 筆收據資料` });
+          }} />
+          <WorkflowHelp label="傳真領件操作說明">
+            <strong>手動登錄或上傳收據</strong>
+            <p>可直接填寫，或上傳整包 PDF 核對後帶入。</p>
+            <p>收件編號與外字五碼填齊後，依領件日接續帶入序號；更改領件日會重新編號。收據序號請寫在領件單右上角。</p>
+            <p>藍領、中階、雙語可勾選為同一批，須為同一領件日。列印時依類別分區，保留原收據序號。</p>
+            <p>全選、列印與批次領件僅套用目前篩選結果。</p>
+          </WorkflowHelp>
+        </div>
+      </header>
       {activeTab === 'ready' ? <section className="card full-width-card fax-entry-card" aria-label="待填資料">
         <fieldset disabled={busy}>
           <div className="fax-entry-toolbar">
@@ -535,13 +546,12 @@ export function FaxPickupPage({ data, profile, reload }: { data: ArcData; profil
             <button type="button" className="primary-button" disabled={!filledCount || waitingForSave || busy} onClick={() => void runAction(addFilledDraftsToPlan)}>{busy ? '處理中…' : `將已填妥 ${filledCount} 筆加入預計`}</button>
           </div>
           <FaxHandlerFilter rows={matchingReadyCases} handlers={handlerOptions} value={handlerFilter} disabled={busy} onChange={changeHandler} />
-          <div className="fax-auto-number-note"><strong>✓ 收件編號＋外字五碼填齊，自動帶入收據序號</strong><span>依當天件數接續編號，略過已用序號；更改領件日會重新編號</span></div>
           {canCompletePickup(profile?.role) ? <div className="fax-bulk-toolbar" aria-label="多筆領件">
             <label className="fax-check-label"><input type="checkbox" aria-label="全選目前已填妥案件" disabled={!filledCount} checked={allFilledSelected} ref={(node) => { if (node) node.indeterminate = selectedReadyCases.length > 0 && !allFilledSelected; }} onChange={(event) => setSelectedReadyIds(event.target.checked ? filledCases.map((row) => row.id) : [])} />全選已填妥</label>
             <span aria-live="polite">已選 {selectedReadyCases.length} 件 · {selectedCopies} 張</span>
             {selectedReadyCases.length ? <button type="button" className="ghost-button" onClick={() => setSelectedReadyIds([])}>取消勾選</button> : null}
             <button type="button" className="primary-button" disabled={!selectedReadyCases.length || selectedInvalid || selectedDates.size !== 1 || waitingForSave || busy} onClick={() => void runAction(() => pickupReadyCases(selectedReadyCases))}>勾選領件（{selectedReadyCases.length} 筆同一批）</button>
-            <small>{selectedInvalid ? '請先補齊勾選案件的資料。' : selectedDates.size > 1 ? '領件日不同，請調整為同一天或分批勾選。' : selectedReadyCases.length ? `領件日 ${formatDate([...selectedDates][0])}，建立一筆批次紀錄。` : '填妥資料後勾選，同一天可多筆一起領件。'}</small>
+            <small>{selectedInvalid ? '請先補齊勾選案件的資料。' : selectedDates.size > 1 ? '領件日不同，請調整為同一天或分批勾選。' : selectedReadyCases.length ? `領件日 ${formatDate([...selectedDates][0])}，三種類別可同批，列印分區。` : '藍領／中階／雙語可同批領件，領件單分區。'}</small>
           </div> : null}
           <div className="table-wrap fax-entry-table-wrap">
             <table className="data-table fax-entry-table">
@@ -576,12 +586,11 @@ export function FaxPickupPage({ data, profile, reload }: { data: ArcData; profil
             </table>
             {!readyCases.length ? <p className="fax-empty">目前沒有符合條件的待填案件</p> : null}
           </div>
-          <div className="fax-entry-footer"><span>全選與批次操作僅套用目前篩選結果；資料會自動儲存。</span><strong>收據序號請寫在領件單右上角</strong></div>
+          <div className="fax-entry-footer"><span>收件編號＋外字五碼填齊，自動帶入序號；資料會自動儲存。</span><strong>收據序號請寫在領件單右上角</strong></div>
         </fieldset>
       </section> : null}
-      {activeTab === 'planned' ? <section className="card full-width-card" aria-label="預計領件">
-        <div className="toolbar-row align-end">
-          <h2>預計領件區</h2>
+      {activeTab === 'planned' ? <section className="card full-width-card fax-planned-card" aria-label="預計領件">
+        <div className="toolbar-row fax-planned-toolbar">
           <label className="inline-field"><span>領件日</span><input type="date" value={planDate} onChange={(e) => { setPlanDate(e.target.value); setSelectedPlanIds([]); }} /></label>
           <label className="inline-field"><span>列印承辦</span><select value={printHandler} onChange={(e) => setPrintHandler(e.target.value)}><option value="">請選擇</option>{data.people.filter((item) => item.is_enabled && item.show_as_handler).map((item) => <option key={item.id} value={item.display_name}>{item.display_name}</option>)}</select></label>
           <button className="secondary-button" onClick={selectAllPlans}>一鍵勾選</button>
@@ -592,7 +601,7 @@ export function FaxPickupPage({ data, profile, reload }: { data: ArcData; profil
           <button className="primary-button" disabled={busy || !selectedVisiblePlans.length} onClick={() => void runAction(() => createRecordForPlanIds(selectedPlanIds))}>建立領件紀錄</button>
         </div>
         <FaxHandlerFilter rows={plannedFilterCases} handlers={handlerOptions} value={handlerFilter} disabled={busy} onChange={changeHandler} />
-        <p className="fax-filter-note">一鍵勾選、列印與建立領件紀錄僅套用目前篩選結果。</p>
+        <p className="fax-filter-note">已選 {selectedVisiblePlans.length} 件 · {selectedVisiblePlans.reduce((sum, item) => sum + Number(item.copy_count ?? 1), 0)} 張；藍領／中階／雙語可同批，領件單分區。</p>
         <div className="table-wrap"><table className="data-table fax-plan-table">
           <thead><tr>{planColumns.map((column) => <th key={column.key}>{column.title}</th>)}</tr></thead>
           {planGroups.map((group) => <tbody key={group.key} data-fax-category={group.key}>

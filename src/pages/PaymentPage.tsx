@@ -4,7 +4,8 @@ import { ReceiptPdfImport } from '../components/ReceiptPdfImport';
 import { faxCategory } from '../utils/faxCategories';
 import { DataTable } from '../components/DataTable';
 import { Modal } from '../components/Modal';
-import { PageHeader } from '../components/PageHeader';
+import { WorkflowHelp } from '../components/WorkflowHelp';
+import { staffFullName } from '../utils/personNames';
 import { SearchInput } from '../components/SearchInput';
 import { CaseStatusBadge } from '../components/StatusBadge';
 import { useToast } from '../context/ToastContext';
@@ -34,16 +35,12 @@ function brokerToneClass(name: string | undefined) {
   return 'broker-tone-default';
 }
 
-function accountLabel(account: BankAccount, data: ArcData, showBalance = true) {
-  const broker = data.brokers.find((item) => item.id === account.broker_id);
-  const last5 = account.account_last5 ?? account.account_no.slice(-5);
-  const base = `${broker?.name ?? ''}｜${account.account_name}｜後五碼 ${last5}`;
-  return showBalance ? `${base}｜餘額 ${formatMoney(account.current_balance)}` : base;
+function accountLast5(account: BankAccount) {
+  return account.account_last5 || account.account_no.slice(-5);
 }
 
-function shortAccountLabel(account: BankAccount) {
-  const last5 = account.account_last5 ?? account.account_no.slice(-5);
-  return `${account.account_name}｜後五碼 ${last5}`;
+function accountBank(account: BankAccount) {
+  return [account.bank_name || account.account_name, account.bank_code].filter(Boolean).join(' ');
 }
 
 interface BrokerPaymentMeta {
@@ -64,6 +61,9 @@ export function PaymentPage({ data, profile, reload }: { data: ArcData; profile:
   const [paymentMetaByBroker, setPaymentMetaByBroker] = useState<Record<string, BrokerPaymentMeta>>({});
   const [submittingBrokerId, setSubmittingBrokerId] = useState<string | null>(null);
   const [movingBrokerId, setMovingBrokerId] = useState<string | null>(null);
+  const [accountDetailsId, setAccountDetailsId] = useState<string | null>(null);
+  const accountDetails = data.accounts.find(account => account.id === accountDetailsId);
+  const paymentBusy = Boolean(submittingBrokerId || movingBrokerId);
 
   const pendingCases = useMemo(() => sortCasesByApplicationDateAndGroup(data.cases.filter((caseRow) =>
     caseRow.status === 'pending_payment' && rowMatchesKeyword(keyword, [caseRow.employer_name, caseRow.worker_name, caseRow.group_no, caseRow.case_no])
@@ -116,15 +116,11 @@ export function PaymentPage({ data, profile, reload }: { data: ArcData; profile:
       const pendingTotal = cases.reduce((sum, caseRow) => sum + amountForCase(caseRow), 0);
       const selectedTotal = selectedCases.reduce((sum, caseRow) => sum + amountForCase(caseRow), 0);
       const accountWarning = accounts.length === 0 ? '此仲介尚未設定扣款帳號，請先至系統設定新增帳戶。' : '';
-      const multiAccountNotice = accounts.length > 1 && !accounts.some((account) => account.is_default)
-        ? '此仲介有多個啟用帳戶，請選擇本次扣款帳號。'
-        : '';
-      return { broker, cases, accounts, selectedCases, selectedAccountId, selectedAccount, pendingTotal, selectedTotal, accountWarning, multiAccountNotice };
+      return { broker, cases, accounts, selectedCases, selectedAccountId, selectedAccount, pendingTotal, selectedTotal, accountWarning };
     })
     .filter((group) => group.cases.length > 0), [accountIdsByBroker, amountDrafts, data.accounts, data.brokers, pendingCases, selectedIds]);
 
   async function copyAccount(account: BankAccount) {
-    setAccountIdsByBroker((current) => ({ ...current, [account.broker_id]: account.id }));
     try {
       await navigator.clipboard.writeText(account.account_no);
       pushToast({ type: 'success', title: '已複製銀行帳號', message: account.account_no });
@@ -351,16 +347,14 @@ export function PaymentPage({ data, profile, reload }: { data: ArcData; profile:
   }
 
   const columns = [
-    { key: 'check', title: '選取', render: (row: ArcCase) => <input type="checkbox" checked={selectedIds.includes(row.id)} onChange={() => toggle(row)} /> },
-    { key: 'case_no', title: '案件編號', render: (row: ArcCase) => row.case_no },
-    { key: 'handler', title: '承辦', render: (row: ArcCase) => row.handler_name },
-    { key: 'employer', title: '雇主', render: (row: ArcCase) => row.employer_name },
-    { key: 'worker', title: '工人', render: (row: ArcCase) => row.worker_name },
-    { key: 'group', title: '團號', render: (row: ArcCase) => row.group_no ?? '' },
+    { key: 'check', title: '選取', render: (row: ArcCase) => <input type="checkbox" aria-label={`${row.worker_name} 選取繳費`} disabled={paymentBusy} checked={selectedIds.includes(row.id)} onChange={() => toggle(row)} /> },
+    { key: 'case', title: '案件資料', render: (row: ArcCase) => <div className="payment-case-person"><span>{row.employer_name}</span><strong>{row.worker_name}</strong><small>{row.case_no}{row.group_no ? ` · 團號 ${row.group_no}` : ''}</small></div> },
     { key: 'item', title: '申請項目', render: (row: ArcCase) => { const item = data.applicationItems.find(item => item.id === row.application_item_id); return <span className={`case-category-label category-${faxCategory(item)}`}>{item?.name ?? ''}</span>; } },
-    { key: 'date', title: '申請日 / 收費日期', render: (row: ArcCase) => <span>{row.application_date}<br />{row.payment_date || '未填收費日期'}</span> },
-    { key: 'amount', title: '金額', render: (row: ArcCase) => <div className="amount-edit-wrap"><input className={`mini-input payment-amount-field ${amountErrors[row.id] ? 'error' : ''}`} inputMode="decimal" value={amountDrafts[row.id] ?? String(row.amount ?? 0)} onChange={(event) => changeAmount(row, event.target.value)} onBlur={() => saveAmount(row)} disabled={!profile} />{amountErrors[row.id] ? <span className="inline-error">{amountErrors[row.id]}</span> : null}</div> },
-    { key: 'action', title: '操作', render: (row: ArcCase) => <div className="action-stack horizontal">{profile && ['admin', 'staff'].includes(profile.role) ? <button className="secondary-button mini" type="button" onClick={() => moveToFaxPickup(row)}>無須繳費</button> : null}<button className="danger-link" type="button" onClick={() => setCancelTarget(row)}>取消繳費</button>{canDeleteData(profile?.role) ? <button className="danger-link" type="button" onClick={() => removePending(row)}>刪除</button> : null}</div> }
+    { key: 'handler', title: '送件承辦', render: (row: ArcCase) => staffFullName(row.handler_name) },
+    { key: 'date', title: '申請日 / 收費日', render: (row: ArcCase) => <div className="payment-case-dates"><span>{row.application_date}</span><span className={row.payment_date ? '' : 'payment-missing'}>{row.payment_date || '未填'}</span></div> },
+    { key: 'amount', title: '金額', render: (row: ArcCase) => <div className="amount-edit-wrap"><input aria-label={`${row.worker_name} 待繳金額`} className={`mini-input payment-amount-field ${amountErrors[row.id] ? 'error' : ''}`} inputMode="decimal" value={amountDrafts[row.id] ?? String(row.amount ?? 0)} onChange={(event) => changeAmount(row, event.target.value)} onBlur={() => saveAmount(row)} disabled={!profile || paymentBusy} />{amountErrors[row.id] ? <span className="inline-error">{amountErrors[row.id]}</span> : null}</div> },
+    { key: 'copies', title: '張數', render: (row: ArcCase) => `${row.copy_count ?? 1} 張` },
+    { key: 'action', title: '操作', render: (row: ArcCase) => <div className="action-stack horizontal">{profile && ['admin', 'staff'].includes(profile.role) ? <button className="secondary-button mini" type="button" disabled={paymentBusy} onClick={() => moveToFaxPickup(row)}>無須繳費</button> : null}<button className="danger-link" type="button" disabled={paymentBusy} onClick={() => setCancelTarget(row)}>取消繳費</button>{canDeleteData(profile?.role) ? <button className="danger-link" type="button" disabled={paymentBusy} onClick={() => removePending(row)}>刪除</button> : null}</div> }
   ];
 
   const cancelledColumns = [
@@ -373,81 +367,65 @@ export function PaymentPage({ data, profile, reload }: { data: ArcData; profile:
   ];
 
   return (
-    <div className="page-content payment-page">
-      <PageHeader title="居留證繳費" description="待繳案件依仲介分區顯示；每個仲介區塊可獨立選帳戶、勾選與扣款。" />
-      <ReceiptPdfImport data={data} mode="payment" disabled={!profile || !['admin', 'staff'].includes(profile.role) || Boolean(submittingBrokerId || movingBrokerId)} onImported={async (ids, date) => {
+    <div className="page-content payment-page compact-work-page">
+      <header className="compact-page-header">
+        <h1>居留證繳費</h1>
+        <div className="compact-page-actions">
+      <ReceiptPdfImport compact data={data} mode="payment" disabled={!profile || !['admin', 'staff'].includes(profile.role) || Boolean(submittingBrokerId || movingBrokerId)} onImported={async (ids, date) => {
         setKeyword(''); setAccountIdsByBroker({});
         const rows = data.cases.filter(c => ids.includes(c.id));
         setSelectedIds(ids); setPaymentMetaByBroker(current => ({ ...current, ...Object.fromEntries(rows.map(c => [c.broker_id, { paymentDate: date, payerName: profile?.display_name ?? '' }])) }));
         await reload();
         pushToast({ type: 'success', title: `已帶入 ${ids.length} 筆收據資料`, message: '請核對各筆收費日期，人工選擇帳號後完成繳費登錄。不同日期請分批登錄。' });
       }} />
-      <section className="card full-width-card payment-search-card">
+          <WorkflowHelp label="繳費操作說明">
+            <strong>手動登錄或上傳收據</strong>
+            <p>可照常填寫，或上傳整包 PDF 核對後帶入；繳費帳號仍由人工選擇。</p>
+            <p>各仲介獨立選擇帳號與勾選案件。點銀行按鈕選定扣款帳號，點 ⓘ 查看及複製完整帳號。</p>
+            <p>收據金額與系統案件金額須一致；不同收費日期請分批登錄。</p>
+          </WorkflowHelp>
+        </div>
+      </header>
+      <section className="payment-search-card" aria-label="搜尋待繳案件">
         <div className="search-toolbar payment-search-toolbar">
           <SearchInput id="pendingPaymentSearch" value={keyword} onCommit={setKeyword} placeholder="搜尋待繳案件：雇主、工人、團號、案件編號" />
-          <button className="ghost-button" type="button" onClick={clearSelected}>全部取消勾選</button>
+          <button className="ghost-button" type="button" disabled={paymentBusy} onClick={clearSelected}>全部取消勾選</button>
         </div>
       </section>
 
       <div className="payment-broker-groups">
         {brokerGroups.length ? brokerGroups.map((group) => {
-          const { broker, cases, accounts, selectedCases, selectedAccount, selectedAccountId, pendingTotal, selectedTotal, accountWarning, multiAccountNotice } = group;
+          const { broker, cases, accounts, selectedCases, selectedAccount, selectedAccountId, pendingTotal, selectedTotal, accountWarning } = group;
           const meta = getBrokerMeta(broker.id);
           const hideBalance = isNoBalanceBrokerName(broker.name);
           return (
             <section className={`broker-payment-card ${brokerToneClass(broker.name)}`} key={broker.id}>
               <div className="broker-payment-head">
-                <div>
-                  <h2>{broker.name}{isNoBalanceBrokerName(broker.name) ? <span className="account-warning" style={{ marginLeft: 12, fontSize: '0.72em', fontWeight: 700 }}>繳費前請先與財務確認。</span> : null}</h2>
-                  <p>本區只顯示 {broker.name} 的待繳案件，扣款只會使用本區選定帳戶。</p>
-                </div>
-                <div className="broker-payment-metrics">
-                  <span>待繳件數<strong>{cases.length} 件</strong></span>
-                  <span>待繳總金額<strong>{formatMoney(pendingTotal)} 元</strong></span>
-                  <span>已選金額<strong>{formatMoney(selectedTotal)} 元</strong></span>
-                </div>
+                <h2>{broker.name}</h2>
+                <span className="broker-payment-total">待繳 {cases.length} 件 · 總額 {formatMoney(pendingTotal)} 元</span>
+                {hideBalance ? <span className="broker-finance-notice">繳費前請先與財務確認。</span> : null}
+                <strong className="broker-selected-total" aria-live="polite">已選 {selectedCases.length} 件 · {formatMoney(selectedTotal)} 元</strong>
               </div>
-
-              <div className="broker-account-summary">
-                <div>
-                  <span className="summary-label">扣款帳號</span>
-                  <strong>{selectedAccount ? shortAccountLabel(selectedAccount) : '尚未選擇扣款帳號'}</strong>
-                  {selectedAccount?.is_default ? <small className="default-account-pill">預設帳戶</small> : null}
-                </div>
-                {!hideBalance ? (
-                  <div>
-                    <span className="summary-label">目前餘額</span>
-                    <strong>{selectedAccount ? `${formatMoney(selectedAccount.current_balance)} 元` : '-'}</strong>
-                  </div>
-                ) : null}
-                <div>
-                  <span className="summary-label">本區選取</span>
-                  <strong>{selectedCases.length} 件</strong>
-                </div>
-              </div>
-
-              {accounts.length ? (
-                <div className="broker-account-list">
-                  {accounts.map((account) => (
-                    <button type="button" className={`balance-card copy-card ${account.id === selectedAccountId ? 'selected' : ''}`} key={account.id} onClick={() => copyAccount(account)} title="點擊複製銀行帳號並選定本區扣款帳號">
-                      <span>{accountLabel(account, data, !hideBalance)}{account.is_default ? '｜預設' : ''}</span>
-                      {!hideBalance ? <strong>{formatMoney(account.current_balance)}</strong> : null}
-                      <small>點擊複製帳號 / 選定本區扣款帳號</small>
+              <div className="broker-account-picker">
+                <div className="broker-account-caption"><strong>扣款帳號</strong><span>{selectedAccount ? '已選定本次帳號' : '請選擇扣款帳號'}</span></div>
+                {accounts.length ? <div className="broker-account-list" role="group" aria-label={`${broker.name} 扣款帳號`}>
+                  {accounts.map((account) => <div className={`broker-bank-option${account.id === selectedAccountId ? ' selected' : ''}`} key={account.id}>
+                    <button type="button" className="broker-bank-select" aria-pressed={account.id === selectedAccountId} aria-label={`${broker.name} 選擇 ${accountBank(account)} 末五碼 ${accountLast5(account)}`} disabled={paymentBusy} onClick={() => setBrokerAccountId(broker.id, account.id)}>
+                      <strong>{accountBank(account)}<span>｜末五碼 {accountLast5(account)}</span></strong>
+                      <span className={!hideBalance && Number(account.current_balance) < 0 ? 'bank-negative-balance' : ''}>{!hideBalance ? `餘額 ${formatMoney(account.current_balance)} 元` : '餘額請與財務確認'}{account.id === selectedAccountId ? ' · 已選取' : ''}</span>
                     </button>
-                  ))}
-                </div>
-              ) : <p className="account-warning">{accountWarning}</p>}
-
+                    <button type="button" className="bank-info-button" aria-label={`${broker.name} ${accountBank(account)} 末五碼 ${accountLast5(account)} 完整帳號`} title="查看及複製完整帳號" onClick={() => setAccountDetailsId(account.id)}>ⓘ</button>
+                  </div>)}
+                </div> : <p className="account-warning">{accountWarning}</p>}
+              </div>
               <div className="payment-panel broker-payment-panel">
-                <label><span>繳費日期</span><input type="date" value={meta.paymentDate} onChange={(e) => updateBrokerMeta(broker.id, { paymentDate: e.target.value })} /></label>
-                <label><span>繳款人</span><input value={meta.payerName} onChange={(e) => updateBrokerMeta(broker.id, { payerName: e.target.value })} /></label>
-                <label><span>扣款帳號</span><select value={selectedAccountId} onChange={(e) => setBrokerAccountId(broker.id, e.target.value)}><option value="">請選擇</option>{accounts.map((account) => <option key={account.id} value={account.id}>{accountLabel(account, data, !hideBalance)}{account.is_default ? '｜預設' : ''}</option>)}</select>{multiAccountNotice ? <small className="payment-account-option-text">{multiAccountNotice}</small> : null}</label>
-                <div className="payment-summary"><span>本區已選 {selectedCases.length} 件</span><strong>{formatMoney(selectedTotal)} 元</strong></div>
+                <label><span>繳費日期</span><input aria-label={`${broker.name} 繳費日期`} type="date" value={meta.paymentDate} disabled={paymentBusy} onChange={(e) => updateBrokerMeta(broker.id, { paymentDate: e.target.value })} /></label>
+                <label><span>繳款人</span><input aria-label={`${broker.name} 繳款人`} value={meta.payerName} disabled={paymentBusy} onChange={(e) => updateBrokerMeta(broker.id, { payerName: e.target.value })} /></label>
                 <div className="broker-payment-buttons">
-                  <button className="secondary-button" type="button" onClick={() => selectBrokerCases(broker.id)}>本區一鍵勾選</button>
-                  <button className="ghost-button" type="button" onClick={() => clearBrokerSelection(broker.id)}>本區取消</button>
-                  {profile && ['admin', 'staff'].includes(profile.role) ? <button className="secondary-button" type="button" onClick={() => moveSelectedToFaxPickup(broker.id)} disabled={movingBrokerId === broker.id || selectedCases.length === 0}>{movingBrokerId === broker.id ? '移入中...' : `無須繳費｜移入傳真/領件（${selectedCases.length}）`}</button> : null}
-                  <button className="primary-button" onClick={() => submitBrokerBatch(broker.id)} disabled={submittingBrokerId === broker.id || movingBrokerId === broker.id}>{submittingBrokerId === broker.id ? '建立中...' : `${broker.name} 繳費扣款`}</button>
+                  <button className="secondary-button" type="button" disabled={paymentBusy} onClick={() => selectBrokerCases(broker.id)}>本區一鍵勾選</button>
+                  <button className="ghost-button" type="button" disabled={paymentBusy} onClick={() => clearBrokerSelection(broker.id)}>本區取消</button>
+                  {profile && ['admin', 'staff'].includes(profile.role) ? <button className="secondary-button" type="button" onClick={() => moveSelectedToFaxPickup(broker.id)} disabled={paymentBusy || selectedCases.length === 0}>{movingBrokerId === broker.id ? '移入中...' : `無須繳費｜移入傳真/領件（${selectedCases.length}）`}</button> : null}
+                  <button className="primary-button" onClick={() => submitBrokerBatch(broker.id)} disabled={paymentBusy || !selectedCases.length || !selectedAccount || !meta.paymentDate}>{submittingBrokerId === broker.id ? '建立中...' : `${broker.name} 繳費扣款`}</button>
                 </div>
               </div>
 
@@ -463,6 +441,10 @@ export function PaymentPage({ data, profile, reload }: { data: ArcData; profile:
         <h2>取消案件 / 可恢復待繳</h2>
         <DataTable columns={cancelledColumns} rows={cancelledCases} rowKey={(row) => row.id} emptyText="目前沒有取消案件" />
       </section>
+      {accountDetails ? <Modal title="銀行帳號資訊" onClose={() => setAccountDetailsId(null)}>
+        <div className="bank-detail-content"><strong>{data.brokers.find(broker => broker.id === accountDetails.broker_id)?.name} · {accountBank(accountDetails)}</strong><span>{accountDetails.account_name}</span><code>{accountDetails.account_no}</code></div>
+        <div className="form-actions"><button type="button" className="secondary-button" onClick={() => void copyAccount(accountDetails)}>複製帳號</button></div>
+      </Modal> : null}
       {cancelTarget ? (
         <Modal title="取消繳費" onClose={() => setCancelTarget(null)}>
           <p>案件：{cancelTarget.case_no}｜{cancelTarget.employer_name}｜{cancelTarget.worker_name}</p>

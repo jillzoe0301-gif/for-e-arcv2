@@ -66,6 +66,7 @@ const path = require('node:path');
     await page.locator('#faxPickupSearch').fill('雙語最早');
     await button('全部 1').waitFor(); assert.deepEqual(await categories('.fax-entry-table'), ['bilingual']);
     await button('清除').click(); await button('全部 8').waitFor();
+    assert.ok(await page.locator('.fax-entry-table').evaluate(el => el.getBoundingClientRect().top < 320));
     await page.screenshot({ path: '/tmp/arc-fax-category-ready.png', fullPage: true });
     await page.setViewportSize({ width: 390, height: 844 });
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
@@ -87,12 +88,14 @@ const path = require('node:path');
       return {
         fax: [...d.querySelectorAll('.fax-page-print .fax-case-row')].map(row => ({ name: row.cells[9].textContent, index: row.cells[0].textContent, order: row.cells[11].textContent })),
         categories: [...d.querySelectorAll('.fax-page-print tbody')].map(body => body.dataset.faxCategory),
+        headings: [...d.querySelectorAll('.fax-page-print .fax-category-row th')].map(th => th.textContent),
         sign: [...d.querySelectorAll('.handler-section')].map(section => ({ handler: section.querySelector('h2').textContent, categories: [...section.querySelectorAll('tbody')].map(body => body.dataset.faxCategory), names: [...section.querySelectorAll('.fax-case-row')].map(row => row.cells[3].textContent), total: section.querySelector('.sign-row').textContent })),
         footer: d.querySelector('.footer')?.textContent
       };
     }));
     for (const print of [prints[0], prints[2]]) {
       assert.deepEqual(print.categories, ['general', 'mid', 'bilingual']); assert.deepEqual(print.fax.map(r => r.name), expected);
+      assert.deepEqual(print.headings, ['藍領　5 件 · 6 張', '中階居留證　2 件 · 3 張', '雙語居留證　1 件 · 1 張']);
       assert.deepEqual(print.fax.map(r => r.index), ['1','2','3','4','5','6','7','8']);
       assert.deepEqual(print.fax.map(r => r.order), ['81','77','40','50','60','9','8','27']);
       assert.ok(print.footer.includes('總張數：10 張'));
@@ -115,5 +118,26 @@ const path = require('node:path');
     assert.equal(await page.evaluate(() => window.calls.filter(c => c.name !== 'saveFaxPickupDraft').length), 0);
     assert.deepEqual(errors, []);
     console.log('PASS planned grouping, all print modes, per-handler signatures, global print indices, saved sequences, totals and filtered selection');
+    // A mixed selection must create ONE record, with all categories preserved in its printout.
+    await page.setViewportSize({width:1700,height:1100});await button('全部 8').click();
+    for(const name of ['一般外字十','中階較晚','雙語最早'])await page.getByLabel(`${name} 選取預計領件`,{exact:true}).check();
+    await button('建立領件紀錄').click();await tab('領件紀錄').waitFor();
+    await page.waitForFunction(()=>window.fixture.pickupRecords.length===1);
+    assert.deepEqual(await page.evaluate(()=>window.calls.filter(c=>c.name==='createPickupRecord').map(c=>c.args[0].caseIds.sort())),[['c0','c1','c2']]);
+    assert.deepEqual(await page.evaluate(()=>({count:window.fixture.pickupRecords[0].case_count,copies:window.fixture.pickupRecords[0].total_copy_count,orders:window.fixture.cases.slice(0,3).map(c=>c.receipt_order)})),{count:3,copies:4,orders:[27,8,50]});
+    await page.getByLabel('2026-12-31 領件明細',{exact:true}).click();await button('補印傳真領件單').click();
+    const mixed=await page.evaluate(()=>{const d=new DOMParser().parseFromString(window.printHtml.at(-1),'text/html');return {headings:[...d.querySelectorAll('.fax-category-row th')].map(n=>n.textContent),names:[...d.querySelectorAll('.fax-case-row')].map(n=>n.cells[9].textContent),orders:[...d.querySelectorAll('.fax-case-row')].map(n=>n.cells[11].textContent)};});
+    assert.deepEqual(mixed,{headings:['藍領　1 件 · 1 張','中階居留證　1 件 · 2 張','雙語居留證　1 件 · 1 張'],names:['一般外字十','中階較晚','雙語最早'],orders:['50','8','27']});
+    // The ready-page action must also submit mixed categories together.
+    await page.evaluate(async()=>{const f=window.fixture;f.cases.forEach(c=>{c.status='pending_pickup';c.pickup_status=null;});f.faxPickupItems=[];window.calls=[];await window.reload();});
+    await tab('待填資料').click();
+    for(const name of ['一般外字十','中階較晚','雙語最早'])await page.getByLabel(`${name} 選取領件`,{exact:true}).check();
+    await button('勾選領件（3 筆同一批）').click();
+    await page.waitForFunction(()=>window.fixture.pickupRecords.length===2);
+    assert.deepEqual(await page.evaluate(()=>window.calls.filter(c=>c.name==='createPickupRecord').map(c=>c.args[0].caseIds.sort())),[['c0','c1','c2']]);
+    assert.equal(await page.evaluate(()=>window.fixture.pickupRecords[1].total_copy_count),4);
+    assert.deepEqual(errors,[]);
+    console.log('PASS mixed blue-collar/mid-level/bilingual ready and planned pickup: one batch, correct totals, category print sections and preserved sequences');
+
   } finally { if (browser) await browser.close(); await server.close(); }
 })().catch(error => { console.error(error); process.exitCode = 1; });

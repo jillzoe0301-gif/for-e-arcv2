@@ -8,6 +8,31 @@ await server.listen();let browser;
 try{browser=await chromium.launch({executablePath:process.env.BROWSER_EXECUTABLE,headless:true,args:['--no-sandbox','--disable-dev-shm-usage','--no-zygote','--single-process']});
 const context=await browser.newContext({viewport:{width:1500,height:1000}}),page=await context.newPage(),errors=[];page.on('pageerror',e=>errors.push(e.message));
 await page.goto('http://127.0.0.1:5210/tests/receipts/');await page.getByRole('button',{name:'上傳收據 PDF',exact:true}).waitFor();
+// Account buttons remain explicit and independent for each broker. Details do not select/debit.
+await page.evaluate(async()=>{
+ const f=window.fixture;
+ Object.assign(f.accounts[0],{bank_name:'中國信託',bank_code:'822',account_last5:'00123'});
+ f.accounts.push({...f.accounts[0],id:'account2',bank_name:'玉山銀行',bank_code:'808',account_no:'000456',account_last5:'00456',current_balance:2715}, {...f.accounts[0],id:'account3',bank_name:'聯邦銀行',bank_code:'803',account_no:'000789',account_last5:'00789',current_balance:-11500});
+ f.brokers.push({id:'b2',name:'乾坤',is_enabled:true});f.accounts.push({...f.accounts[0],id:'other-account',broker_id:'b2'});
+ f.cases.push({...f.cases[0],id:'other-case',worker_name:'他區工人',group_no:'OTHER',case_no:'OTHER',broker_id:'b2'});
+ await window.reload();
+});
+const bankGroup=page.getByRole('group',{name:'灃康 扣款帳號',exact:true});
+assert.equal(await bankGroup.locator('[aria-pressed=true]').count(),0);
+await bankGroup.getByRole('button',{name:/完整帳號$/}).first().click();
+await page.getByRole('dialog').waitFor();assert.equal(await bankGroup.locator('[aria-pressed=true]').count(),0);
+assert.ok(await page.getByRole('dialog').getByText('000123',{exact:true}).isVisible());await page.getByLabel('關閉',{exact:true}).click();
+await bankGroup.locator('.broker-bank-select').nth(1).click();
+const otherGroup=page.getByRole('group',{name:'乾坤 扣款帳號',exact:true});assert.equal(await otherGroup.locator('[aria-pressed=true]').count(),0);
+await otherGroup.locator('.broker-bank-select').click();await bankGroup.locator('.broker-bank-select').first().click();
+assert.equal(await bankGroup.locator('[aria-pressed=true]').count(),1);assert.equal(await otherGroup.locator('[aria-pressed=true]').count(),1);
+await page.getByLabel('繳費操作說明').click();assert.ok(await page.getByText('各仲介獨立選擇帳號與勾選案件。點銀行按鈕選定扣款帳號，點 ⓘ 查看及複製完整帳號。').isVisible());await page.getByLabel('繳費操作說明').click();
+const tableTop=await page.locator('.broker-payment-table-wrap').first().evaluate(el=>el.getBoundingClientRect().top);
+assert.ok(tableTop<370,`Payment table starts too low: ${tableTop}`);
+await page.screenshot({path:'/tmp/arc-compact-payment.png',fullPage:true});
+await page.setViewportSize({width:390,height:844});assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));await page.screenshot({path:'/tmp/arc-compact-payment-mobile.png',fullPage:true});await page.setViewportSize({width:1500,height:1000});
+console.log('PASS compact payment layout, independent manual bank buttons, full account details, collapsed help and mobile');
+
 // Use genuine PDF.js-generated documents with a controlled NIA-style layout, including native Chinese text.
 const p=await context.newPage();await p.setContent(`<style>@page{size:A4;margin:0}body{margin:0;font-family:Arial}.sheet{width:595pt;height:842pt;position:relative;page-break-after:always}.t{position:absolute}</style>`+
 [['115401674938','115541741620','115541741620','1000','1001','1','甲工人'],['115401674939','115541741640','115541741640','9999','1002','1','乙工人'],['115401674940','115541741650','115541741660','3000','1003','2','多人']].map(a=>`<div class=sheet><div class=t style="left:200pt;top:50pt">自行收納款項電子收據</div><div class=t style="left:25pt;top:90pt">日期：115年11月19日</div><div class=t style="left:430pt;top:90pt">外字第 ${a[0]}號</div><div class=t style="left:40pt;top:180pt">${a[1]}</div><div class=t style="left:40pt;top:195pt">${a[2]}</div><div class=t style="left:290pt;top:185pt">${a[3]}</div><div class=t style="left:470pt;top:200pt">團號:${a[4]}等${a[5]}人 ${a[6]}</div></div>`).join(''));
@@ -24,9 +49,9 @@ await page.screenshot({path:'/tmp/arc-receipt-review.png',fullPage:true});
 await page.getByRole('button',{name:'確認帶入 1 筆',exact:true}).click();await page.getByText(/已帶入 1 筆。/).waitFor();
 const calls=await page.evaluate(()=>window.calls);assert.equal(calls.filter(c=>c.name==='importReceiptDrafts').length,1);assert.equal(calls.filter(c=>c.name==='createPaymentBatch').length,0);assert.equal(calls[0].args[0][0].externalNo,'115401674938');assert.equal(calls[0].args[0][0].assignments[0].receiptNo,'115541741620');
 await page.getByRole('button',{name:'關閉',exact:true}).click();
-const acct=page.locator('.broker-payment-panel select');assert.equal(await acct.inputValue(),'');
-await page.getByRole('button',{name:'灃康 繳費扣款',exact:true}).click();assert.equal(await page.evaluate(()=>window.calls.filter(c=>c.name==='createPaymentBatch').length),0);
-await acct.selectOption('account');await page.getByRole('button',{name:'灃康 繳費扣款',exact:true}).click();await page.waitForFunction(()=>window.calls.some(c=>c.name==='createPaymentBatch'));
+const acct=bankGroup.locator('.broker-bank-select').first();assert.equal(await bankGroup.locator('[aria-pressed=true]').count(),0);
+assert.ok(await page.getByRole('button',{name:'灃康 繳費扣款',exact:true}).isDisabled());assert.equal(await page.evaluate(()=>window.calls.filter(c=>c.name==='createPaymentBatch').length),0);
+await acct.click();await page.getByRole('button',{name:'灃康 繳費扣款',exact:true}).click();await page.waitForFunction(()=>window.calls.some(c=>c.name==='createPaymentBatch'));
 await page.getByRole('button',{name:'測試切換傳真',exact:true}).click();await page.getByLabel('甲工人 收件編號',{exact:true}).waitFor();await page.waitForFunction(()=>window.calls.some(c=>c.name==='saveFaxPickupDraft'));assert.equal(await page.getByLabel('甲工人 收件編號',{exact:true}).inputValue(),'115541741620');assert.equal(await page.getByLabel('甲工人 外字五碼',{exact:true}).inputValue(),'74938');
 await page.setViewportSize({width:390,height:844});assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));assert.deepEqual(errors,[]);
 console.log('PASS real PDF extraction, no writes before confirmation, exact external/payer numbers, amounts, multi-person mapping guards, duplicate/OCR review, manual account, payment-to-fax persistence and mobile');

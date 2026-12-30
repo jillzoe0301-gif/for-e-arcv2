@@ -22,10 +22,10 @@ export function FaxHandlerFilter({ rows, handlers, value, disabled, onChange }: 
       <span className="fax-handler-filter-label">送件行政</span>
       <button type="button" aria-pressed={!value} disabled={disabled} onClick={() => onChange('')}>全部 <span>{uniqueRows.length}</span></button>
       {options.map((name) => <button key={name} type="button" aria-pressed={value === name} disabled={disabled} onClick={() => onChange(name)}>{name} <span>{counts.get(name) ?? 0}</span></button>)}
+      {value ? <button className="fax-clear-handler" type="button" disabled={disabled} onClick={() => onChange('')}>清除行政篩選</button> : null}
     </div>
-    <div className="fax-handler-summary">
+    <div className="workflow-sr-only">
       <span role="status">目前顯示{value ? <> <strong>{value}</strong> 的案件</> : '全部案件'}，共 {shown} 件</span>
-      {value ? <button type="button" disabled={disabled} onClick={() => onChange('')}>清除行政篩選</button> : null}
     </div>
   </div>;
 }

@@ -1909,3 +1909,104 @@ body:has(.case-query-page), .top-navigation-shell:has(.case-query-page) { --bg: 
 .receipt-import-footer { position: sticky; bottom: -20px; background: #fff; border-top: 1px solid #dce5f0; padding: 16px 0; display: flex; gap: 12px; align-items: center; justify-content: space-between; }
 @media(max-width: 650px) { .receipt-import-entry, .receipt-import-footer, .receipt-case-option { flex-direction: column; align-items: stretch; } .receipt-edit-fields { grid-template-columns: 1fr 1fr; } .receipt-case-option > input { width: 100%; } }
 .receipt-amount-error { color: #b13d3d; font-weight: 600; }
+
+/* Compact payment/fax tools: keep readable fields while removing repeated panels. */
+.compact-work-page { gap: 12px; }
+.compact-page-header { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 20px; min-width: 0; }
+.compact-page-header h1 { margin: 0; color: var(--blue); font-size: 26px; white-space: nowrap; }
+.compact-page-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-left: auto; }
+.compact-page-actions > button, .receipt-import-compact > button { width: auto; }
+.receipt-import-entry.receipt-import-compact { display: block; padding: 0; margin: 0; background: none; border: 0; border-radius: 0; }
+.workflow-help { position: relative; color: #315985; }
+.workflow-help > summary { display: grid; place-items: center; width: 34px; height: 34px; border: 1px solid #ccd9e8; border-radius: 50%; background: #fff; cursor: pointer; font-weight: 700; font-size: 17px; list-style: none; }
+.workflow-help > summary::-webkit-details-marker { display: none; }
+.workflow-help-content { position: absolute; z-index: 30; right: 0; top: calc(100% + 8px); width: min(360px, calc(100vw - 60px)); padding: 16px; background: #fff; border: 1px solid #d7e1ed; border-radius: 12px; box-shadow: 0 8px 26px #233e6426; font-size: 14px; line-height: 1.65; color: #52657c; font-weight: 400; }
+.workflow-help-content p { margin: 8px 0 0; }
+.workflow-help > summary:focus-visible, .broker-bank-select:focus-visible, .bank-info-button:focus-visible { outline: 2px solid #315f93; outline-offset: 3px; }
+.workflow-sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
+.compact-work-page.fax-page .fax-entry-card, .fax-page .fax-planned-card { padding: 14px; border-radius: 14px; box-shadow: none; }
+.compact-work-page .fax-work-tabs button { padding: 8px 14px; min-height: 38px; }
+.compact-work-page .fax-entry-toolbar { gap: 10px 14px; margin-bottom: 10px; }
+.compact-work-page .fax-entry-toolbar > button { min-height: 40px; }
+.compact-work-page .fax-default-date input { width: 155px; }
+.compact-work-page .fax-handler-filter { margin: 0 0 8px; }
+.compact-work-page .fax-handler-buttons { gap: 6px; }
+.compact-work-page .fax-handler-buttons button { padding: 7px 11px; min-height: 36px; }
+.compact-work-page .fax-handler-buttons .fax-clear-handler { border-color: transparent; background: none; padding: 6px; text-decoration: underline; }
+.compact-work-page .fax-bulk-toolbar { gap: 8px 14px; padding: 8px 0 12px; font-size: 14px; }
+.compact-work-page .fax-bulk-toolbar > small { margin-left: auto; }
+.compact-work-page .fax-category-row > th { padding: 8px 12px; }
+.compact-work-page .fax-entry-footer { padding-top: 10px; }
+.fax-planned-toolbar { gap: 8px 10px; margin-bottom: 10px; }
+.fax-planned-toolbar .inline-field { display: flex; align-items: center; gap: 8px; }
+.fax-planned-toolbar .inline-field input { width: 150px; }
+.fax-planned-toolbar .inline-field select { width: 128px; }
+.fax-planned-toolbar button { padding: 9px 11px; }
+.fax-planned-card .fax-filter-note { margin: 2px 0 10px; }
+
+body:has(.payment-page) { background: #f4f6f9; }
+.compact-work-page.payment-page { color: #2d405c; }
+.compact-work-page .payment-search-card { padding: 0; }
+.compact-work-page .payment-search-toolbar { display: flex; margin: 0; gap: 10px; align-items: center; }
+.compact-work-page .payment-search-toolbar .search-input { min-width: 180px; }
+.compact-work-page .payment-broker-groups { gap: 14px; }
+.payment-page .broker-payment-card { background: #fff; border-color: #dce5f0; border-radius: 14px; padding: 14px; box-shadow: none; }
+.payment-page .broker-payment-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; margin-bottom: 10px; padding-bottom: 10px; border-color: #e3eaf3; }
+.payment-page .broker-payment-head h2 { margin: 0; font-size: 21px; }
+.broker-payment-total, .broker-selected-total { font-size: 14px; font-variant-numeric: tabular-nums; }
+.broker-selected-total { margin-left: auto; color: #315985; }
+.broker-finance-notice { color: #94622d; font-size: 13px; }
+.broker-account-picker { display: flex; align-items: center; gap: 16px; margin-bottom: 10px; }
+.broker-account-caption { flex: 0 0 120px; display: grid; gap: 4px; }
+.broker-account-caption strong { color: #315985; font-size: 14px; }
+.broker-account-caption span { color: #69798b; font-size: 12px; }
+.payment-page .broker-account-list { flex: 1; display: grid; grid-template-columns: repeat(auto-fit, minmax(235px, 1fr)); gap: 8px; margin: 0; min-width: 0; }
+.broker-bank-option { display: flex; align-items: center; border: 1px solid #d6e0ec; border-radius: 9px; background: #fff; min-width: 0; }
+.broker-bank-option.selected { border-color: #315f93; background: #edf4ff; box-shadow: inset 3px 0 #315f93; }
+.broker-bank-select { flex: 1; display: grid; align-content: center; gap: 5px; min-height: 62px; padding: 10px 12px; min-width: 0; border: 0; border-radius: 8px; background: transparent; color: #2d405c; text-align: left; cursor: pointer; }
+.broker-bank-select strong { font-size: 14px; overflow-wrap: anywhere; }
+.broker-bank-select strong span { font-weight: 500; }
+.broker-bank-select > span { font-size: 13px; color: #68798f; }
+.broker-bank-select > .bank-negative-balance { color: #ad4652; }
+.bank-info-button { flex: 0 0 32px; padding: 8px 4px; margin-right: 6px; border: 0; border-radius: 6px; background: none; color: #315985; cursor: pointer; font-size: 17px; }
+.payment-page .broker-payment-panel { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; padding: 10px 0; margin: 0 0 10px; border: 0; border-top: 1px solid #e3eaf3; border-radius: 0; }
+.broker-payment-panel > label { display: flex; align-items: center; gap: 8px; white-space: nowrap; }
+.broker-payment-panel > label input { width: 155px; min-width: 0; border-color: #d6e0ec; border-radius: 8px; }
+.broker-payment-panel > label:nth-child(2) input { width: 130px; }
+.payment-page .broker-payment-buttons { margin-left: auto; gap: 6px; }
+.payment-page .broker-payment-buttons button { padding: 9px 11px; }
+.payment-page .broker-payment-table-wrap { margin: 0; border-color: #e3eaf3; border-radius: 10px; }
+.payment-page .broker-payment-table-wrap th { background: #eff4fa; }
+.payment-case-person { display: grid; gap: 3px; min-width: 160px; }
+.payment-case-person > span, .payment-case-person > small { color: #69798b; font-size: 12px; }
+.payment-case-person > strong { color: #254d7c; font-size: 15px; }
+.payment-case-dates { display: grid; gap: 5px; white-space: nowrap; }
+.payment-case-dates .payment-missing { color: #8b96a7; }
+.bank-detail-content { display: grid; gap: 12px; overflow-wrap: anywhere; }
+.bank-detail-content code { display: block; padding: 12px; border-radius: 8px; background: #edf4ff; font-size: 19px; }
+@media(max-width: 1100px) {
+  .compact-page-header { gap: 10px 14px; }
+  .compact-page-actions { margin-left: auto; }
+  .broker-account-picker { align-items: flex-start; }
+  .payment-page .broker-payment-buttons { margin-left: 0; }
+}
+@media(max-width: 760px) {
+  .compact-page-header h1 { font-size: 23px; }
+  .compact-page-header .fax-work-tabs { order: 3; flex-basis: 100%; }
+  .compact-page-header .compact-page-actions { flex-basis: 100%; justify-content: flex-end; }
+  .compact-page-actions > button, .receipt-import-compact > button { padding: 9px 11px; }
+  .compact-work-page .fax-entry-card, .payment-page .broker-payment-card { padding: 12px; }
+  .compact-work-page .fax-bulk-toolbar > small { margin-left: 0; flex-basis: 100%; }
+  .compact-work-page .fax-handler-filter-label { flex-basis: auto; }
+  .fax-planned-toolbar .inline-field { flex: 1 1 160px; }
+  .fax-planned-toolbar .inline-field input, .fax-planned-toolbar .inline-field select { flex: 1; min-width: 0; }
+  .broker-account-picker { display: grid; gap: 8px; }
+  .broker-account-caption { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+  .payment-page .broker-account-list { grid-template-columns: minmax(0, 1fr); }
+  .broker-selected-total { margin-left: 0; }
+  .payment-page .broker-payment-panel { align-items: stretch; }
+  .broker-payment-panel > label { width: 100%; justify-content: space-between; }
+  .broker-payment-panel > label input, .broker-payment-panel > label:nth-child(2) input { width: min(200px, 65%); }
+  .payment-page .broker-payment-buttons { flex-direction: row; align-items: center; }
+  .payment-page .broker-payment-buttons button { width: auto; max-width: 100%; white-space: normal; }
+}

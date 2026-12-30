@@ -6,8 +6,9 @@ import { faxCategory } from '../utils/faxCategories';
 import { eligibleReceiptCases, receiptProblem, suggestReceiptCases, type ReceiptDraft } from '../utils/receiptImport';
 import { Modal } from './Modal';
 
-export function ReceiptPdfImport({ data, mode, disabled = false, beforeImport, onImported }: {
+export function ReceiptPdfImport({ data, mode, compact = false, disabled = false, beforeImport, onImported }: {
   data: ArcData; mode: 'payment' | 'fax'; disabled?: boolean;
+  compact?: boolean;
   beforeImport?: () => Promise<boolean>; onImported: (ids: string[], date: string) => Promise<void>;
 }) {
   const input = useRef<HTMLInputElement>(null), abort = useRef<AbortController | null>(null), lock = useRef(false);
@@ -53,8 +54,8 @@ export function ReceiptPdfImport({ data, mode, disabled = false, beforeImport, o
     finally { setBusy(false); lock.current = false; }
   }
   return <>
-    <div className="receipt-import-entry">
-      <div><strong>手動登錄 / 收據帶入</strong><span>可照常填寫，或上傳整包 PDF 自動核對。</span></div>
+    <div className={`receipt-import-entry${compact ? ' receipt-import-compact' : ''}`}>
+      {!compact ? <div><strong>手動登錄 / 收據帶入</strong><span>可照常填寫，或上傳整包 PDF 自動核對。</span></div> : null}
       <button className="secondary-button" type="button" disabled={disabled || busy} onClick={() => input.current?.click()}>上傳收據 PDF</button>
       <input ref={input} type="file" accept="application/pdf,.pdf" hidden aria-label="上傳收據 PDF 檔案" onChange={e => void read(e.target.files?.[0])} />
     </div>

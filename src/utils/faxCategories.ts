@@ -1,7 +1,7 @@
 import type { ApplicationItem, ArcCase } from '../types';
 
 export const faxCategories = [
-  { key: 'general', label: '一般案件' },
+  { key: 'general', label: '藍領' },
   { key: 'mid', label: '中階居留證' },
   { key: 'bilingual', label: '雙語居留證' }
 ] as const;
