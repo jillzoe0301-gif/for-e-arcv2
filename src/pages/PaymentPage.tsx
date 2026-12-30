@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { cancelCasePayment, createPaymentBatch, moveCaseFromPaymentToFaxPickup, removeCaseFromPayment, restoreCaseToPayment, updatePendingPaymentAmount } from '../api/repository';
+import { ReceiptPdfImport } from '../components/ReceiptPdfImport';
+import { faxCategory } from '../utils/faxCategories';
 import { DataTable } from '../components/DataTable';
 import { Modal } from '../components/Modal';
 import { PageHeader } from '../components/PageHeader';
@@ -42,12 +44,6 @@ function accountLabel(account: BankAccount, data: ArcData, showBalance = true) {
 function shortAccountLabel(account: BankAccount) {
   const last5 = account.account_last5 ?? account.account_no.slice(-5);
   return `${account.account_name}｜後五碼 ${last5}`;
-}
-
-function getAutoAccountId(accounts: BankAccount[]) {
-  if (accounts.length === 1) return accounts[0].id;
-  const defaultAccount = accounts.find((account) => account.is_default);
-  return defaultAccount?.id ?? '';
 }
 
 interface BrokerPaymentMeta {
@@ -103,9 +99,7 @@ export function PaymentPage({ data, profile, reload }: { data: ArcData; profile:
         const accounts = data.accounts.filter((account) => account.is_enabled && account.broker_id === broker.id);
         const currentAccountId = current[broker.id];
         if (currentAccountId && accounts.some((account) => account.id === currentAccountId)) continue;
-        const autoAccountId = getAutoAccountId(accounts);
-        if (autoAccountId) next[broker.id] = autoAccountId;
-        else delete next[broker.id];
+        delete next[broker.id];
       }
       return next;
     });
@@ -117,7 +111,7 @@ export function PaymentPage({ data, profile, reload }: { data: ArcData; profile:
       const cases = pendingCases.filter((caseRow) => caseRow.broker_id === broker.id);
       const accounts = data.accounts.filter((account) => account.is_enabled && account.broker_id === broker.id);
       const selectedCases = cases.filter((caseRow) => selectedIds.includes(caseRow.id));
-      const selectedAccountId = accountIdsByBroker[broker.id] ?? getAutoAccountId(accounts);
+      const selectedAccountId = accountIdsByBroker[broker.id] ?? '';
       const selectedAccount = accounts.find((account) => account.id === selectedAccountId) ?? null;
       const pendingTotal = cases.reduce((sum, caseRow) => sum + amountForCase(caseRow), 0);
       const selectedTotal = selectedCases.reduce((sum, caseRow) => sum + amountForCase(caseRow), 0);
@@ -215,6 +209,8 @@ export function PaymentPage({ data, profile, reload }: { data: ArcData; profile:
       setAmountErrors((current) => ({ ...current, [invalidCase.id]: '金額格式不正確，請重新輸入。' }));
       return pushToast({ type: 'warning', title: '金額格式不正確，請重新輸入。', message: invalidCase.case_no });
     }
+    if (selectedCases.some(c => c.receipt_import && c.payment_date !== paymentDate)) return pushToast({ type: 'warning', title: '收據日期與本次繳費日期不同', message: '不同收費日期請分批登錄，並使用收據上的日期。' });
+    if (selectedCases.some(c => c.receipt_import && amountForCase(c) !== c.receipt_import.case_amount)) return pushToast({ type: 'warning', title: '案件金額與已核對收據不同', message: '請恢復與收據相符的案件金額後再登錄。' });
     const amountOverrides = Object.fromEntries(selectedCases.map((caseRow) => [caseRow.id, amountForCase(caseRow)]));
     const total = selectedCases.reduce((sum, caseRow) => sum + amountForCase(caseRow), 0);
     setSubmittingBrokerId(brokerId);
@@ -361,8 +357,8 @@ export function PaymentPage({ data, profile, reload }: { data: ArcData; profile:
     { key: 'employer', title: '雇主', render: (row: ArcCase) => row.employer_name },
     { key: 'worker', title: '工人', render: (row: ArcCase) => row.worker_name },
     { key: 'group', title: '團號', render: (row: ArcCase) => row.group_no ?? '' },
-    { key: 'item', title: '申請項目', render: (row: ArcCase) => data.applicationItems.find((item) => item.id === row.application_item_id)?.name ?? '' },
-    { key: 'date', title: '申請日 / 收費日期', render: (row: ArcCase) => row.application_date ?? '' },
+    { key: 'item', title: '申請項目', render: (row: ArcCase) => { const item = data.applicationItems.find(item => item.id === row.application_item_id); return <span className={`case-category-label category-${faxCategory(item)}`}>{item?.name ?? ''}</span>; } },
+    { key: 'date', title: '申請日 / 收費日期', render: (row: ArcCase) => <span>{row.application_date}<br />{row.payment_date || '未填收費日期'}</span> },
     { key: 'amount', title: '金額', render: (row: ArcCase) => <div className="amount-edit-wrap"><input className={`mini-input payment-amount-field ${amountErrors[row.id] ? 'error' : ''}`} inputMode="decimal" value={amountDrafts[row.id] ?? String(row.amount ?? 0)} onChange={(event) => changeAmount(row, event.target.value)} onBlur={() => saveAmount(row)} disabled={!profile} />{amountErrors[row.id] ? <span className="inline-error">{amountErrors[row.id]}</span> : null}</div> },
     { key: 'action', title: '操作', render: (row: ArcCase) => <div className="action-stack horizontal">{profile && ['admin', 'staff'].includes(profile.role) ? <button className="secondary-button mini" type="button" onClick={() => moveToFaxPickup(row)}>無須繳費</button> : null}<button className="danger-link" type="button" onClick={() => setCancelTarget(row)}>取消繳費</button>{canDeleteData(profile?.role) ? <button className="danger-link" type="button" onClick={() => removePending(row)}>刪除</button> : null}</div> }
   ];
@@ -379,6 +375,13 @@ export function PaymentPage({ data, profile, reload }: { data: ArcData; profile:
   return (
     <div className="page-content payment-page">
       <PageHeader title="居留證繳費" description="待繳案件依仲介分區顯示；每個仲介區塊可獨立選帳戶、勾選與扣款。" />
+      <ReceiptPdfImport data={data} mode="payment" disabled={!profile || !['admin', 'staff'].includes(profile.role) || Boolean(submittingBrokerId || movingBrokerId)} onImported={async (ids, date) => {
+        setKeyword(''); setAccountIdsByBroker({});
+        const rows = data.cases.filter(c => ids.includes(c.id));
+        setSelectedIds(ids); setPaymentMetaByBroker(current => ({ ...current, ...Object.fromEntries(rows.map(c => [c.broker_id, { paymentDate: date, payerName: profile?.display_name ?? '' }])) }));
+        await reload();
+        pushToast({ type: 'success', title: `已帶入 ${ids.length} 筆收據資料`, message: '請核對各筆收費日期，人工選擇帳號後完成繳費登錄。不同日期請分批登錄。' });
+      }} />
       <section className="card full-width-card payment-search-card">
         <div className="search-toolbar payment-search-toolbar">
           <SearchInput id="pendingPaymentSearch" value={keyword} onCommit={setKeyword} placeholder="搜尋待繳案件：雇主、工人、團號、案件編號" />
@@ -449,7 +452,7 @@ export function PaymentPage({ data, profile, reload }: { data: ArcData; profile:
               </div>
 
               <div className="result-area scroll-result broker-payment-table-wrap">
-                <DataTable columns={columns} rows={cases} rowKey={(row) => row.id} emptyText={`此仲介目前無符合資料`} />
+                <DataTable columns={columns} rows={cases} rowClassName={row => `category-${faxCategory(data.applicationItems.find(item => item.id === row.application_item_id))}`} rowKey={(row) => row.id} emptyText={`此仲介目前無符合資料`} />
               </div>
             </section>
           );
@@ -470,3 +473,4 @@ export function PaymentPage({ data, profile, reload }: { data: ArcData; profile:
     </div>
   );
 }
+

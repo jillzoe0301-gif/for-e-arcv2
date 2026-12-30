@@ -2172,3 +2172,16 @@ export async function createStampBatch(
 
 
 
+
+
+
+export async function importReceiptDrafts(receipts: import('../utils/receiptImport').ReceiptDraft[], mode: 'payment' | 'fax', pickupDate: string): Promise<{ case_ids: string[] }> {
+  const { data, error } = await supabase.rpc('arc_import_receipts', {
+    p_mode: mode, p_pickup_date: pickupDate,
+    p_receipts: receipts.map(r => ({ external_no: r.externalNo, receipt_start: r.receiptStart, receipt_end: r.receiptEnd,
+      total: Number(r.amount), payment_date: r.paymentDate, people: Number(r.people), source: r.source, page: r.page,
+      assignments: r.assignments.map(a => ({ case_id: a.caseId, receipt_no: a.receiptNo })) }))
+  });
+  if (error) throw new Error(error.message);
+  return data as { case_ids: string[] };
+}

@@ -8,7 +8,8 @@ export interface Column<T> {
   render: (row: any, index: number) => ReactNode;
 }
 
-export function DataTable<T>({ columns, rows, emptyText, rowKey }: {
+export function DataTable<T>({ columns, rows, emptyText, rowKey, rowClassName }: {
+  rowClassName?: (row: T) => string;
   columns: Column<T>[];
   rows: T[];
   emptyText?: string;
@@ -24,7 +25,7 @@ export function DataTable<T>({ columns, rows, emptyText, rowKey }: {
         </thead>
         <tbody>
           {rows.length ? rows.map((row, index) => (
-            <tr key={rowKey(row, index)}>
+            <tr key={rowKey(row, index)} className={rowClassName?.(row)}>
               {columns.map((column) => <td key={column.key} className={column.className}>{column.render(row, index)}</td>)}
             </tr>
           )) : (
@@ -35,3 +36,4 @@ export function DataTable<T>({ columns, rows, emptyText, rowKey }: {
     </div>
   );
 }
+

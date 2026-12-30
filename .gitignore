@@ -7,3 +7,7 @@ tsconfig.tsbuildinfo
 .env
 .env.local
 .DS_Store
+
+public/receipt-ocr/
+public/receipt-pdf/
+supabase/.temp/

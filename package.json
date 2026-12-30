@@ -7,19 +7,25 @@
     "dev": "vite --host 0.0.0.0",
     "build": "tsc --noEmit --pretty false && vite build",
     "preview": "vite preview --host 0.0.0.0",
-    "seed:users": "node scripts/seed-users.mjs"
+    "seed:users": "node scripts/seed-users.mjs",
+    "prebuild": "node scripts/prepare-receipt-assets.mjs",
+    "predev": "node scripts/prepare-receipt-assets.mjs"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.49.0",
+    "@tesseract.js-data/chi_tra": "1.0.0",
+    "@tesseract.js-data/eng": "1.0.0",
     "lucide-react": "latest",
+    "pdfjs-dist": "5.4.624",
     "react": "latest",
-    "react-dom": "latest"
+    "react-dom": "latest",
+    "tesseract.js": "6.0.1"
   },
   "devDependencies": {
-    "@vitejs/plugin-react": "latest",
-    "vite": "latest",
-    "typescript": "latest",
     "@types/react": "^19.2.17",
-    "@types/react-dom": "^19.2.3"
+    "@types/react-dom": "^19.2.3",
+    "@vitejs/plugin-react": "latest",
+    "typescript": "latest",
+    "vite": "latest"
   }
 }

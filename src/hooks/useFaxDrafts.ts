@@ -105,6 +105,18 @@ export function useFaxDrafts(data: ArcData, defaultDate: string, reload: () => P
   }
 
   useEffect(() => {
+    // A receipt imported before payment gets a sequence only when it reaches this page.
+    for (const row of data.cases) {
+      if (!row.receipt_import || row.receipt_order || !['pending_pickup', 'not_received'].includes(row.status)
+        || data.faxPickupItems.some(p => p.case_id === row.id && p.status === 'pending' && !p.deleted_at)
+        || draftRef.current[row.id] || pending.current.has(row.id)) continue;
+      const draft = faxDraftForCase(row, data.applicationItems, defaultDate);
+      if (!hasFaxReceiptFields(draft)) continue;
+      draftRef.current[row.id] = draft; dirty.current.add(row.id); publish(); void save(row.id);
+    }
+  }, [data.cases]);
+
+  useEffect(() => {
     mounted.current = true;
     const beforeUnload = (event: BeforeUnloadEvent) => {
       if (!dirty.current.size && !pending.current.size) return;
@@ -124,3 +136,4 @@ export function useFaxDrafts(data: ArcData, defaultDate: string, reload: () => P
 
   return { drafts, draftFor, setDraft, save, flush, forget, saveStates };
 }
+

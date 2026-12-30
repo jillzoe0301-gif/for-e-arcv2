@@ -111,6 +111,7 @@ export interface FeeSetting {
 }
 
 export interface ArcCase {
+  receipt_import?: import('./utils/receiptImport').ReceiptImportMeta | null;
   id: string;
   case_no: string;
   handler_name: string;
@@ -407,4 +408,5 @@ export interface ToastMessage {
   title: string;
   message?: string;
 }
+
 
