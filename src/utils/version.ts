@@ -1,4 +1,5 @@
-export const APP_VERSION = 'ARC V13.51.8.54';
-export const APP_UPDATED_AT = '2026-12-23';
-export const APP_UPDATE_NOTE = 'V51.8.54：同日不同批次可合併列印簽收單；待填資料可勾選多筆，建立同一批領件紀錄。';
+export const APP_VERSION = 'ARC V13.51.8.55';
+export const APP_UPDATED_AT = '2026-12-30';
+export const APP_UPDATE_NOTE = 'V51.8.55：傳真領件新增行政姓名與件數篩選，全選、列印及批次操作依篩選結果執行。';
+
 

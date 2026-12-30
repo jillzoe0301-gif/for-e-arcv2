@@ -1553,18 +1553,32 @@ input[type="checkbox"] {
 .fax-default-date { display: flex; align-items: center; gap: 10px; white-space: nowrap; }
 .fax-default-date input { width: 180px; }
 .fax-entry-toolbar button { min-height: 44px; }
+.fax-handler-filter { margin: 2px 0 18px; }
+.fax-handler-buttons { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.fax-handler-filter-label { color: #315985; font-weight: 700; margin-right: 6px; }
+.fax-handler-buttons button { width: auto; display: inline-flex; align-items: center; justify-content: center; gap: 9px; min-height: 38px; padding: 8px 14px; border: 1px solid #d5dfec; border-radius: 8px; color: #315985; background: #f8faff; font-weight: 600; white-space: nowrap; }
+.fax-handler-buttons button span { font-variant-numeric: tabular-nums; font-weight: 500; }
+.fax-handler-buttons button[aria-pressed=true] { color: #fff; background: #315f93; border-color: #315f93; }
+.fax-handler-buttons button:focus-visible, .fax-handler-summary button:focus-visible { outline: 2px solid #315f93; outline-offset: 3px; }
+.fax-handler-buttons button:disabled { opacity: .55; cursor: not-allowed; }
+.fax-handler-summary { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px 16px; color: #68798f; font-size: 14px; margin-top: 12px; }
+.fax-handler-summary strong { color: #315985; }
+.fax-handler-summary button { width: auto; color: #315985; background: transparent; border: 0; padding: 4px 0; text-decoration: underline; }
+.fax-filter-note { margin: 0 0 14px; color: #68798f; font-size: 13px; }
+.fax-handler-cell { color: #315985; white-space: nowrap; }
 .fax-auto-number-note { display: flex; gap: 20px; flex-wrap: wrap; padding: 13px 16px; margin-bottom: 16px; background: #edf4ff; border-radius: 9px; font-size: 14px; color: #315985; }
 .fax-auto-number-note span { color: #5f6f84; }
-.fax-entry-table { min-width: 1170px; table-layout: fixed; }
+.fax-entry-table { min-width: 1260px; table-layout: fixed; }
 .fax-entry-table th { background: #f0f4f9; border-color: #e6edf5; }
-.fax-entry-table th:nth-child(1) { width: 17%; }
-.fax-entry-table th:nth-child(2) { width: 18%; }
-.fax-entry-table th:nth-child(3) { width: 14%; }
-.fax-entry-table th:nth-child(4) { width: 11%; }
-.fax-entry-table th:nth-child(5) { width: 9%; }
-.fax-entry-table th:nth-child(6) { width: 15%; }
-.fax-entry-table th:nth-child(7) { width: 10%; }
-.fax-entry-table th:nth-child(8) { width: 6%; }
+.fax-entry-table th:nth-child(1) { width: 16%; }
+.fax-entry-table th:nth-child(2) { width: 17%; }
+.fax-entry-table th:nth-child(3) { width: 13%; }
+.fax-entry-table th:nth-child(4) { width: 10%; }
+.fax-entry-table th:nth-child(5) { width: 8%; }
+.fax-entry-table th:nth-child(6) { width: 14%; }
+.fax-entry-table th:nth-child(7) { width: 8%; }
+.fax-entry-table th:nth-child(8) { width: 8%; }
+.fax-entry-table th:nth-child(9) { width: 6%; }
 .fax-entry-table td { border-color: #e6edf5; padding: 12px 10px; }
 .fax-entry-card input { min-width: 0; width: 100%; min-height: 42px; padding: 9px 10px; border: 1px solid #d5dfec; background: #fff; border-radius: 8px; font-size: 14px; }
 .fax-entry-card input:focus { outline: 2px solid #cadcf6; border-color: #315f93; outline-offset: 1px; }
@@ -1605,6 +1619,9 @@ input[type="checkbox"] {
   .fax-default-date input { flex: 1; max-width: 220px; }
   .fax-auto-number-note { gap: 6px; line-height: 1.6; font-size: 13px; }
   .fax-entry-footer { line-height: 1.6; }
+  .fax-handler-buttons { gap: 7px; }
+  .fax-handler-filter-label { flex-basis: 100%; }
+  .fax-handler-buttons button { padding: 8px 11px; min-height: 40px; }
 }
 body:has(.fax-page) { background: #f4f6f9; }
 .fax-page { --bg: #f4f6f9; --line: #dce5f0; }
@@ -1850,4 +1867,5 @@ body:has(.case-query-page), .top-navigation-shell:has(.case-query-page) { --bg: 
   .case-query-date-range label { font-size: 13px; }
   .case-query-date-range input { width: 136px; }
 }
+
 
