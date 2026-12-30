@@ -1566,6 +1566,10 @@ input[type="checkbox"] {
 .fax-handler-summary button { width: auto; color: #315985; background: transparent; border: 0; padding: 4px 0; text-decoration: underline; }
 .fax-filter-note { margin: 0 0 14px; color: #68798f; font-size: 13px; }
 .fax-handler-cell { color: #315985; white-space: nowrap; }
+.fax-page .fax-category-row > th { text-align: left; padding: 12px 14px; background: #eaf1fa; color: #315985; border-top: 1px solid #dce5f0; border-bottom: 1px solid #dce5f0; }
+.fax-category-row strong { font-size: 15px; }
+.fax-category-row span { margin-left: 16px; color: #60758e; font-size: 13px; font-weight: 500; white-space: nowrap; }
+.fax-plan-table { min-width: 1150px; }
 .fax-auto-number-note { display: flex; gap: 20px; flex-wrap: wrap; padding: 13px 16px; margin-bottom: 16px; background: #edf4ff; border-radius: 9px; font-size: 14px; color: #315985; }
 .fax-auto-number-note span { color: #5f6f84; }
 .fax-entry-table { min-width: 1260px; table-layout: fixed; }

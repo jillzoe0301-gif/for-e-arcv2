@@ -10,9 +10,12 @@ node tests/fax/run.cjs
 node tests/fax/multi-pickup.cjs
 node tests/fax/record-creation.cjs
 node tests/fax/handler-filter.cjs
+node tests/fax/category-sort.cjs
 ```
 
 For an existing Chromium binary, set `BROWSER_EXECUTABLE=/path/to/chromium`. For an externally installed PGlite, set `PGLITE_MODULE=/path/to/@electric-sql/pglite`.
+
+`category-sort.cjs` verifies general/mid-level/bilingual groups in ready and planned lists, date/receipt/foreign-number ordering, group counts, search and handler filters, hidden empty groups, all print modes, normalized handler signatures and unchanged receipt orders. Fixtures and printed HTML are synthetic; no production records are written.
 
 `handler-filter.cjs` checks real full-name and alias filtering, search/date-aware counts, unassigned/former handlers, clearing and draft preservation, resetting selections, group and batch pickup scoping, plan creation, all three print routes, and desktop/mobile layouts. Network traffic outside the local fixture is blocked.
 

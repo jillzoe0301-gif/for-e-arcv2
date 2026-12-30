@@ -1,6 +1,5 @@
 import { Fragment, useMemo, useRef, useState } from 'react';
 import { addFaxPickupPlan, createPickupRecord, deletePickupRecord, markCasePickedUp, markPickupNotReceived, removeFaxPickupPlan } from '../api/repository';
-import { DataTable } from '../components/DataTable';
 import {GroupPickup} from '../components/GroupPickup';
 import { Modal } from '../components/Modal';
 import { PageHeader } from '../components/PageHeader';
@@ -17,6 +16,7 @@ import type { PrintRow, SignaturePrintRow } from '../utils/print';
 import { rowMatchesKeyword } from '../utils/search';
 import { staffFullName } from '../utils/personNames';
 import { sortPeople } from '../utils/sort';
+import { groupFaxRows } from '../utils/faxCategories';
 
 import { useFaxDrafts } from '../hooks/useFaxDrafts';
 import { faxDraftError, positiveIntegerText } from '../utils/faxDraft';
@@ -485,6 +485,12 @@ export function FaxPickupPage({ data, profile, reload }: { data: ArcData; profil
   }
 
   const planRows = plannedItems.map((plan) => ({ plan, caseRow: data.cases.find((item) => item.id === plan.case_id)! })).filter((row) => row.caseRow);
+  const appItemsById = new Map(data.applicationItems.map((item) => [item.id, item]));
+  const readyGroups = groupFaxRows(readyCases, (row) => {
+    const draft = draftFor(row);
+    return { caseRow: { ...row, payment_date: draft.payment_date, receipt_no: draft.receipt_no, foreign_no_last5: draft.foreign_no_last5, copy_count: Number(draft.copy_count) }, appItem: appItemsById.get(row.application_item_id) };
+  });
+  const planGroups = groupFaxRows(planRows, (row) => ({ caseRow: caseWithFaxPlan(row.caseRow, row.plan), appItem: appItemsById.get(row.caseRow.application_item_id) }));
   const plannedFilterCases = datedPlannedItems.map((item) => data.cases.find((row) => row.id === item.case_id)).filter((row): row is ArcCase => Boolean(row));
   const selectedVisiblePlans = plannedItems.filter((item) => selectedPlanIds.includes(item.id));
   const groupPickupCases = activeTab === 'ready' && (handlerFilter || keyword) ? readyCases
@@ -535,13 +541,15 @@ export function FaxPickupPage({ data, profile, reload }: { data: ArcData; profil
           <div className="table-wrap fax-entry-table-wrap">
             <table className="data-table fax-entry-table">
               <thead><tr>{['案件', '收件編號', '外字五碼', '收據序號', '張數', '領件日', '送件承辦', '狀態', '操作'].map((label) => <th key={label}>{label}</th>)}</tr></thead>
-              <tbody>{readyCases.map((row) => {
+              {readyGroups.map((group) => <tbody key={group.key} data-fax-category={group.key}>
+                <tr className="fax-category-row"><th scope="rowgroup" colSpan={9}><strong>{group.label}</strong><span>{group.rows.length} 件 · {group.copies} 張</span></th></tr>
+                {group.rows.map((row) => {
                 const draft = draftFor(row);
                 const expanded = expandedIds.has(row.id);
                 const label = (field: string) => `${row.worker_name} ${field}`;
                 const savedError = saveStates[row.id]?.status === 'error' ? saveStates[row.id].message : '';
                 return <Fragment key={row.id}>
-                  <tr className={expanded || selectedReadyIds.includes(row.id) ? 'fax-expanded-row' : ''}>
+                  <tr className={`fax-case-row${expanded || selectedReadyIds.includes(row.id) ? ' fax-expanded-row' : ''}`}>
                     <td><div className="fax-person-select">{canCompletePickup(profile?.role) ? <input type="checkbox" aria-label={label('選取領件')} checked={selectedReadyIds.includes(row.id)} disabled={!selectedReadyIds.includes(row.id) && Boolean(faxDraftError(draft, true))} onChange={() => toggleReady(row.id)} /> : null}<div className="fax-person"><span>{row.employer_name}</span><strong>{row.worker_name}</strong></div></div></td>
                     <td><input aria-label={label('收件編號')} value={draft.receipt_no} placeholder="輸入收件編號" onChange={(event) => setDraft(row.id, 'receipt_no', event.target.value)} onBlur={() => void save(row.id)} /></td>
                     <td><input aria-label={label('外字五碼')} value={draft.foreign_no_last5} placeholder="輸入 5 碼" maxLength={5} onChange={(event) => setDraft(row.id, 'foreign_no_last5', event.target.value.normalize('NFKC'))} onBlur={() => void save(row.id)} /></td>
@@ -559,7 +567,7 @@ export function FaxPickupPage({ data, profile, reload }: { data: ArcData; profil
                     <div className="fax-detail-actions"><button type="button" className="secondary-button" disabled={!canCompletePickup(profile?.role) || !positiveIntegerText(draft.receipt_order) || busy} onClick={() => void runAction(() => pickupReadyCases([row]))}>單筆領件</button><button type="button" className="secondary-button" onClick={() => openPickedUp(row)}>標記已領件</button></div>
                   </div></td></tr> : null}
                 </Fragment>;
-              })}</tbody>
+              })}</tbody>)}
             </table>
             {!readyCases.length ? <p className="fax-empty">目前沒有符合條件的待填案件</p> : null}
           </div>
@@ -580,7 +588,14 @@ export function FaxPickupPage({ data, profile, reload }: { data: ArcData; profil
         </div>
         <FaxHandlerFilter rows={plannedFilterCases} handlers={handlerOptions} value={handlerFilter} disabled={busy} onChange={changeHandler} />
         <p className="fax-filter-note">一鍵勾選、列印與建立領件紀錄僅套用目前篩選結果。</p>
-        <DataTable columns={planColumns} rows={planRows} rowKey={(row) => row.plan.id} emptyText="此領件日沒有預計領件資料" />
+        <div className="table-wrap"><table className="data-table fax-plan-table">
+          <thead><tr>{planColumns.map((column) => <th key={column.key}>{column.title}</th>)}</tr></thead>
+          {planGroups.map((group) => <tbody key={group.key} data-fax-category={group.key}>
+            <tr className="fax-category-row"><th scope="rowgroup" colSpan={planColumns.length}><strong>{group.label}</strong><span>{group.rows.length} 件 · {group.copies} 張</span></th></tr>
+            {group.rows.map((row) => <tr key={row.plan.id} className="fax-case-row">{planColumns.map((column) => <td key={column.key} className={'className' in column ? column.className : undefined}>{column.render(row)}</td>)}</tr>)}
+          </tbody>)}
+        </table></div>
+        {!planRows.length ? <p className="fax-empty">此領件日沒有預計領件資料</p> : null}
       </section> : null}
       {activeTab === 'records' ? <PickupRecordHistory data={data} profile={profile} busy={busy}
         onPrintFax={printRecordFax} onPrintSignature={printRecordSignature} onPrintSignatures={printRecordSignatures} onDelete={setDeleteTarget}
